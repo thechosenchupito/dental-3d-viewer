@@ -21,9 +21,12 @@ import { ShowOpenUrlDialog } from './openurldialog.js';
 import { ShowSharingDialog } from './sharingdialog.js';
 import { GetDefaultMaterials, ReplaceDefaultMaterialsColor } from '../engine/model/modelutils.js';
 import { Direction } from '../engine/geometry/geometry.js';
+import { Coord3D, CrossVector3D, DotVector3D } from '../engine/geometry/coord3d.js';
+import { CubeView } from './sidebardetailspanel.js';
 import { CookieGetBoolVal, CookieSetBoolVal } from './cookiehandler.js';
 import { MeasureTool } from './measuretool.js';
-import { CuspTool, GetModelUpDirection, SplitModelIntoArches } from './cusptool.js';
+import { CuspTool, DetectArchOrientation, GetModelUpDirection, SplitModelIntoArches } from './cusptool.js';
+import { CreateArchBase, LoadDentalBase, upperBaseUrl } from './dentalbase.js';
 import { ConvertModelToThreeObject, ModelToThreeConversionOutput, ModelToThreeConversionParams } from '../engine/threejs/threeconverter.js';
 import { CloseAllDialogs } from './dialog.js';
 import { CreateVerticalSplitter } from './splitter.js';
@@ -31,6 +34,8 @@ import { EnumeratePlugins, PluginType } from './pluginregistry.js';
 import { EnvironmentSettings } from '../engine/viewer/shadingmodel.js';
 import { IntersectionMode } from '../engine/viewer/viewermodel.js';
 import { Loc } from '../engine/core/localization.js';
+import { RunTaskAsync } from '../engine/core/taskrunner.js';
+import * as THREE from 'three';
 
 const WebsiteUIState =
 {
@@ -201,6 +206,12 @@ export class Website
         this.uiState = WebsiteUIState.Undefined;
         this.layouter = new WebsiteLayouter (this.parameters, this.navigator, this.sidebar, this.viewer, this.measureTool);
         this.model = null;
+        // direction towards the incisors when the model is a single dental arch (world coordinates), used by the
+        // cube views; null for other models
+        this.archFront = null;
+        // virtual model base of an upper arch (extra object, the gum of the main model is cut where it starts), null
+        // when there is none
+        this.archBase = null;
         // the displayed three.js object, needed by the cusp tool to place markers and grids
         this.mainThreeObject = null;
     }
@@ -230,6 +241,10 @@ export class Website
         this.viewer.SetMouseClickHandler (this.OnModelClicked.bind (this));
         this.viewer.SetMouseMoveHandler (this.OnModelMouseMoved.bind (this));
         this.viewer.SetContextMenuHandler (this.OnModelContextMenu.bind (this));
+        // after a manual rotation the camera no longer looks from a cube face
+        this.viewer.SetUserOrbitHandler (() => {
+            this.sidebar.SetActiveCubeView (null);
+        });
 
         this.layouter.Init ();
         this.SetUIState (WebsiteUIState.Intro);
@@ -295,6 +310,9 @@ export class Website
 
         this.measureTool.SetActive (false);
         this.cuspTool.SetGridActive (false, null, null);
+        this.archFront = null;
+        this.archBase = null;
+        this.sidebar.SetActiveCubeView (null);
     }
 
     OnModelLoaded (importResult, threeObject)
@@ -310,6 +328,129 @@ export class Website
         this.navigator.FillTree (importResult);
         this.sidebar.UpdateControlsVisibility ();
         this.FitModelToWindow (true);
+        this.archFront = null;
+        if (this.archBase !== null) {
+            this.viewer.RemoveExtraObject (this.archBase);
+            this.archBase = null;
+        }
+        this.sidebar.SetActiveCubeView (null);
+        // the arch detection segments the teeth: it runs after the model is displayed
+        RunTaskAsync (() => {
+            this.SetArchView (importResult.model);
+        });
+    }
+
+    // For a single dental arch the up vector is set to the arch axis and the camera looks at the chewing surfaces,
+    // where the grid lies: from the top for a lower arch, from the bottom for an upper one.
+    SetArchView (model)
+    {
+        if (this.model !== model) {
+            return;
+        }
+        let arch = DetectArchOrientation (model);
+        if (arch === null) {
+            return;
+        }
+        let rotation = this.mainThreeObject.quaternion;
+        let ToWorld = (vector) => {
+            let world = new THREE.Vector3 (vector.x, vector.y, vector.z).applyQuaternion (rotation);
+            return new Coord3D (world.x, world.y, world.z);
+        };
+        // the viewer supports only X, Y and Z as up vector: take the nearest one, flipped if needed
+        let up = ToWorld (arch.up);
+        let components = [up.x, up.y, up.z];
+        let upIndex = 0;
+        for (let i = 1; i < 3; i++) {
+            if (Math.abs (components[i]) > Math.abs (components[upIndex])) {
+                upIndex = i;
+            }
+        }
+        this.viewer.SetUpVector ([Direction.X, Direction.Y, Direction.Z][upIndex], false);
+        if (components[upIndex] < 0.0) {
+            this.viewer.FlipUpVector ();
+        }
+        this.archFront = ToWorld (arch.front);
+        if (!arch.isUpper) {
+            this.SetCubeView (CubeView.Top, false);
+            return;
+        }
+        // an upper arch gets the virtual model base in place of the outer gum; the view waits for it, so the base is
+        // framed too
+        LoadDentalBase (upperBaseUrl, (baseModel) => {
+            if (this.model !== model) {
+                return;
+            }
+            let base = (baseModel !== null ? CreateArchBase (model, arch, baseModel) : null);
+            if (base !== null) {
+                this.archBase = base.object;
+                this.archBase.quaternion.copy (rotation);
+                this.viewer.AddExtraObject (this.archBase);
+                // the gum beyond the cut is hidden: the base takes its place
+                this.HideCutTriangles (base.IsKept);
+            }
+            this.SetCubeView (CubeView.Bottom, false);
+        });
+    }
+
+    // Hides the triangles of the displayed model that are not kept by IsKept (model coordinates): the geometry index
+    // keeps only the other triangles, so the cut part is neither drawn nor picked, while the model data and the tools
+    // working on it are not affected.
+    HideCutTriangles (IsKept)
+    {
+        this.mainThreeObject.updateMatrixWorld (true);
+        let toModel = new THREE.Matrix4 ().copy (this.mainThreeObject.matrixWorld).invert ();
+        this.mainThreeObject.traverse ((object) => {
+            if (!object.isMesh) {
+                return;
+            }
+            let geometry = object.geometry;
+            let positions = geometry.getAttribute ('position');
+            let matrix = new THREE.Matrix4 ().multiplyMatrices (toModel, object.matrixWorld);
+            let point = new THREE.Vector3 ();
+            let isKept = new Uint8Array (positions.count);
+            for (let i = 0; i < positions.count; i++) {
+                isKept[i] = IsKept (point.fromBufferAttribute (positions, i).applyMatrix4 (matrix)) ? 1 : 0;
+            }
+            let index = geometry.getIndex ();
+            let GetVertex = (i) => (index !== null ? index.getX (i) : i);
+            // the material groups are rebuilt on the filtered index
+            let groups = geometry.groups.length > 0 ? geometry.groups : [{ start : 0, count : (index !== null ? index.count : positions.count), materialIndex : 0 }];
+            let keptIndex = [];
+            let keptGroups = [];
+            for (let group of groups) {
+                let start = keptIndex.length;
+                for (let i = group.start; i < group.start + group.count; i += 3) {
+                    let triangle = [GetVertex (i), GetVertex (i + 1), GetVertex (i + 2)];
+                    if (triangle.every ((vertex) => isKept[vertex] === 1)) {
+                        keptIndex.push (...triangle);
+                    }
+                }
+                keptGroups.push ({ start : start, count : keptIndex.length - start, materialIndex : group.materialIndex });
+            }
+            geometry.setIndex (keptIndex);
+            if (geometry.groups.length > 0) {
+                geometry.clearGroups ();
+                for (let group of keptGroups) {
+                    geometry.addGroup (group.start, group.count, group.materialIndex);
+                }
+            }
+        });
+        this.viewer.Render ();
+    }
+
+    // Bounding sphere of the visible meshes and of the model base, used to frame the model.
+    GetModelBoundingSphere ()
+    {
+        let boundingBox = this.viewer.GetBoundingBox ((meshUserData) => {
+            return this.navigator.IsMeshVisible (meshUserData.originalMeshInstance.id);
+        });
+        if (boundingBox === null) {
+            return null;
+        }
+        if (this.archBase !== null) {
+            boundingBox.union (new THREE.Box3 ().setFromObject (this.archBase));
+        }
+        return boundingBox.getBoundingSphere (new THREE.Sphere ());
     }
 
     // Splits the model into arch meshes once; the callback runs also when the model cannot be split.
@@ -471,13 +612,65 @@ export class Website
     FitModelToWindow (onLoad)
     {
         let animation = !onLoad;
-        let boundingSphere = this.viewer.GetBoundingSphere ((meshUserData) => {
-            return this.navigator.IsMeshVisible (meshUserData.originalMeshInstance.id);
-        });
+        let boundingSphere = this.GetModelBoundingSphere ();
         if (onLoad) {
             this.viewer.AdjustClippingPlanesToSphere (boundingSphere);
         }
         this.viewer.FitSphereToWindow (boundingSphere, animation);
+    }
+
+    // Looks at the visible meshes from one face of a cube aligned to the current up vector. For a dental arch the
+    // front of the cube faces the incisors.
+    SetCubeView (view, animation)
+    {
+        // a view can not be changed while the camera is still moving to the previous one
+        if (this.viewer.IsCameraAnimating ()) {
+            return;
+        }
+        let up = this.viewer.GetUpVectorDirection ();
+        // the front matches the side the default camera looks from
+        let front = (up.y !== 0.0 ? new Coord3D (0.0, 0.0, 1.0) : new Coord3D (0.0, -1.0, 0.0));
+        // direction pointing to the top of the screen in the top and in the bottom view
+        let topScreenUp = front.Clone ().MultiplyScalar (-1.0);
+        let bottomScreenUp = front;
+        if (this.archFront !== null) {
+            let archFront = this.archFront.Clone ().Offset (up, -DotVector3D (this.archFront, up));
+            if (archFront.Length () > 0.1) {
+                // the incisors are at the top of the screen in both views, like in the reference grid
+                front = archFront.Normalize ();
+                topScreenUp = front;
+                bottomScreenUp = front;
+            }
+        }
+        let right = CrossVector3D (up, front);
+        // top and bottom views are tilted by a tiny angle, otherwise the view direction would be parallel to the up
+        // vector; tilting the eye away from the wanted screen up direction brings that direction to the top
+        let tilt = 0.001;
+        let eyeDirection = null;
+        if (view === CubeView.Top) {
+            eyeDirection = up.Clone ().MultiplyScalar (Math.cos (tilt)).Offset (topScreenUp, -Math.sin (tilt));
+        } else if (view === CubeView.Bottom) {
+            eyeDirection = up.Clone ().MultiplyScalar (-Math.cos (tilt)).Offset (bottomScreenUp, Math.sin (tilt));
+        } else if (view === CubeView.Front) {
+            eyeDirection = front;
+        } else if (view === CubeView.Back) {
+            eyeDirection = front.Clone ().MultiplyScalar (-1.0);
+        } else if (view === CubeView.Right) {
+            eyeDirection = right;
+        } else if (view === CubeView.Left) {
+            eyeDirection = right.Clone ().MultiplyScalar (-1.0);
+        }
+        if (eyeDirection === null) {
+            return;
+        }
+        let boundingSphere = this.GetModelBoundingSphere ();
+        // the buttons stay disabled until the camera arrives; the chosen view stays highlighted until the user
+        // rotates the camera
+        this.sidebar.SetActiveCubeView (view);
+        this.sidebar.SetCubeViewsEnabled (false);
+        this.viewer.FitSphereToWindowFromDirection (boundingSphere, eyeDirection, up, animation, () => {
+            this.sidebar.SetCubeViewsEnabled (true);
+        });
     }
 
     FitMeshToWindow (meshInstanceId)
@@ -727,12 +920,15 @@ export class Website
             this.FitModelToWindow (false);
         });
         AddButton (this.toolbar, 'up_y', Loc ('Set Y axis as up vector'), ['only_on_model'], () => {
+            this.sidebar.SetActiveCubeView (null);
             this.viewer.SetUpVector (Direction.Y, true);
         });
         AddButton (this.toolbar, 'up_z', Loc ('Set Z axis as up vector'), ['only_on_model'], () => {
+            this.sidebar.SetActiveCubeView (null);
             this.viewer.SetUpVector (Direction.Z, true);
         });
         AddButton (this.toolbar, 'flip', Loc ('Flip up vector'), ['only_on_model'], () => {
+            this.sidebar.SetActiveCubeView (null);
             this.viewer.FlipUpVector ();
         });
         AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
@@ -895,6 +1091,9 @@ export class Website
             onEdgeDisplayChanged : () => {
                 HandleEvent ('edge_display_changed', this.settings.showEdges ? 'on' : 'off');
                 this.UpdateEdgeDisplay ();
+            },
+            onCubeViewSelected : (view) => {
+                this.SetCubeView (view, true);
             },
             onResizeRequested : () => {
                 this.layouter.Resize ();

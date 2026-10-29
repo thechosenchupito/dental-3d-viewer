@@ -306,68 +306,164 @@ const gridArchWidthRatio = 0.81;
 const gridFrontOffsetRatio = 0.21;
 const gridBarThickness = 2.0;
 
-// Places the grid on the occlusal plane of an arch: x across the arch, y towards the incisors, z along the
-// occlusal direction (towards the viewer looking at the chewing surfaces).
-function CreateArchGrid (teeth, occlusalDirection)
+// Mirror symmetry axis of an arch seen from the occlusal side. The points are (u, v, h): coordinates in the occlusal
+// plane and height along the occlusal direction. The visible surface is sampled on a height map and the axis is the
+// line whose mirror image matches the map best: with the palate in the scan it is the palatal midline, so it does not
+// depend on which segments were accepted as teeth. Returns the axis as normal angle and offset (u cos + v sin = offset).
+function FindSymmetryAxis (points)
 {
-    let normal = new THREE.Vector3 (occlusalDirection.x, occlusalDirection.y, occlusalDirection.z).normalize ();
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (let [u, v] of points) {
+        minU = Math.min (minU, u);
+        maxU = Math.max (maxU, u);
+        minV = Math.min (minV, v);
+        maxV = Math.max (maxV, v);
+    }
+    let size = Math.max (maxU - minU, maxV - minV);
+    if (size <= 0.0) {
+        return null;
+    }
+    let cell = size / 120.0;
+    let countU = Math.ceil ((maxU - minU) / cell) + 1;
+    let countV = Math.ceil ((maxV - minV) / cell) + 1;
+    // highest point of each cell: the surface seen looking at the chewing surfaces
+    let heights = new Float64Array (countU * countV).fill (-Infinity);
+    for (let [u, v, h] of points) {
+        let index = Math.floor ((u - minU) / cell) + Math.floor ((v - minV) / cell) * countU;
+        heights[index] = Math.max (heights[index], h);
+    }
+    let cells = [];
+    let minH = Infinity, maxH = -Infinity;
+    for (let j = 0; j < countV; j++) {
+        for (let i = 0; i < countU; i++) {
+            let h = heights[i + j * countU];
+            if (h > -Infinity) {
+                cells.push ([minU + (i + 0.5) * cell, minV + (j + 0.5) * cell, h]);
+                minH = Math.min (minH, h);
+                maxH = Math.max (maxH, h);
+            }
+        }
+    }
+    // a cell mirrored outside the arch costs as much as a big height mismatch
+    let missingCost = 0.5 * (maxH - minH);
+    let meanU = cells.reduce ((sum, c) => sum + c[0], 0.0) / cells.length;
+    let meanV = cells.reduce ((sum, c) => sum + c[1], 0.0) / cells.length;
+
+    let GetCost = (angle, offset) => {
+        let nu = Math.cos (angle);
+        let nv = Math.sin (angle);
+        let cost = 0.0;
+        for (let [u, v, h] of cells) {
+            let distance = 2.0 * (u * nu + v * nv - offset);
+            let i = Math.floor ((u - distance * nu - minU) / cell);
+            let j = Math.floor ((v - distance * nv - minV) / cell);
+            let mirrored = (i >= 0 && j >= 0 && i < countU && j < countV) ? heights[i + j * countU] : -Infinity;
+            cost += mirrored > -Infinity ? Math.abs (h - mirrored) : missingCost;
+        }
+        return cost;
+    };
+
+    let best = { cost : Infinity, angle : 0.0, offset : 0.0 };
+    let Search = (fromAngle, toAngle, angleStep, getCenter, offsetRange, offsetStep) => {
+        for (let angle = fromAngle; angle < toAngle; angle += angleStep) {
+            let center = getCenter (angle);
+            for (let offset = center - offsetRange; offset <= center + offsetRange; offset += offsetStep) {
+                let cost = GetCost (angle, offset);
+                if (cost < best.cost) {
+                    best = { cost, angle, offset };
+                }
+            }
+        }
+    };
+    // coarse search over every direction, then a finer one around the best axis
+    Search (0.0, Math.PI, Math.PI / 90.0, (angle) => meanU * Math.cos (angle) + meanV * Math.sin (angle), 0.2 * size, cell);
+    let coarse = best;
+    Search (coarse.angle - Math.PI / 90.0, coarse.angle + Math.PI / 90.0, Math.PI / 1800.0, () => coarse.offset, 2.0 * cell, cell / 8.0);
+    return best;
+}
+
+// Axes of an arch in the occlusal plane (normal is the occlusal direction): sagittal runs along the symmetry axis
+// of archPoints towards the incisors, side is across the arch and axisPoint lies on the symmetry axis.
+function GetArchAxes (normal, toothPoints, archPoints)
+{
     let helper = Math.abs (normal.x) < 0.9 ? new THREE.Vector3 (1, 0, 0) : new THREE.Vector3 (0, 1, 0);
     let e1 = new THREE.Vector3 ().crossVectors (normal, helper).normalize ();
     let e2 = new THREE.Vector3 ().crossVectors (normal, e1);
 
-    let centers = [];
+    // (e1, e2) is an arbitrary basis of the occlusal plane
+    let planePoints = archPoints.map ((point) => {
+        return [point.dot (e1), point.dot (e2), point.dot (normal)];
+    });
+    let axis = FindSymmetryAxis (planePoints);
+    if (axis === null) {
+        return null;
+    }
+    // the transverse direction is perpendicular to the symmetry axis, the sagittal one runs along it
+    let transverse = e1.clone ().multiplyScalar (Math.cos (axis.angle)).addScaledVector (e2, Math.sin (axis.angle));
+    let sagittal = new THREE.Vector3 ().crossVectors (normal, transverse);
+    let axisPoint = transverse.clone ().multiplyScalar (axis.offset);
+
+    // the arch narrows towards the incisors and widens at the molars: the narrower end of the teeth is the front
+    let along = toothPoints.map ((point) => point.dot (sagittal));
+    let minAlong = along.reduce ((a, b) => Math.min (a, b), Infinity);
+    let maxAlong = along.reduce ((a, b) => Math.max (a, b), -Infinity);
+    let GetEndWidth = (isFront) => {
+        let distances = [];
+        toothPoints.forEach ((point, index) => {
+            let position = (along[index] - minAlong) / (maxAlong - minAlong);
+            if (isFront ? position > 0.75 : position < 0.25) {
+                distances.push (Math.abs (point.dot (transverse) - axis.offset));
+            }
+        });
+        // a high percentile instead of the maximum, so a few stray vertices do not matter
+        distances.sort ((a, b) => a - b);
+        return distances.length > 0 ? distances[Math.floor (0.9 * (distances.length - 1))] : 0.0;
+    };
+    if (GetEndWidth (true) > GetEndWidth (false)) {
+        sagittal.negate ();
+    }
+    let side = new THREE.Vector3 ().crossVectors (sagittal, normal);
+    return { sagittal, side, axisPoint };
+}
+
+// Places the grid on the occlusal plane of an arch: x across the arch, y towards the incisors, z along the
+// occlusal direction (towards the viewer looking at the chewing surfaces). The central axis of the grid lies on the
+// symmetry axis of archVertices (the whole arch mesh, palate included); the teeth give the size and the front side.
+function CreateArchGrid (teeth, occlusalDirection, archVertices)
+{
+    let normal = new THREE.Vector3 (occlusalDirection.x, occlusalDirection.y, occlusalDirection.z).normalize ();
+
     let allVertices = [];
     let toothTops = [];
     for (let tooth of teeth) {
         let { vertices } = GetWeldedMesh (tooth);
-        let center = new THREE.Vector3 ();
         let top = -Infinity;
         for (let vertex of vertices) {
             let point = new THREE.Vector3 (vertex.x, vertex.y, vertex.z);
-            center.add (point);
             top = Math.max (top, point.dot (normal));
             allVertices.push (point);
         }
-        centers.push (center.divideScalar (vertices.length));
         toothTops.push (top);
     }
 
-    // the transverse direction is the main axis of the arch, the sagittal one is perpendicular to it
-    let mean = new THREE.Vector2 ();
-    let points = centers.map ((center) => new THREE.Vector2 (center.dot (e1), center.dot (e2)));
-    points.forEach ((point) => mean.add (point));
-    mean.divideScalar (points.length);
-    let sxx = 0.0, syy = 0.0, sxy = 0.0;
-    for (let point of points) {
-        sxx += (point.x - mean.x) ** 2;
-        syy += (point.y - mean.y) ** 2;
-        sxy += (point.x - mean.x) * (point.y - mean.y);
+    let axes = GetArchAxes (normal, allVertices, archVertices.length > 0 ? archVertices : allVertices);
+    if (axes === null) {
+        return null;
     }
-    let angle = 0.5 * Math.atan2 (2.0 * sxy, sxx - syy);
-    let transverse = e1.clone ().multiplyScalar (Math.cos (angle)).addScaledVector (e2, Math.sin (angle));
-    let sagittal = new THREE.Vector3 ().crossVectors (normal, transverse);
+    let { sagittal, side, axisPoint } = axes;
 
-    // (e1, e2) is an arbitrary basis of the occlusal plane
-    // the arch is a horseshoe: the long tail of the tooth centers points to the back, so the incisors are opposite
-    let meanY = centers.reduce ((sum, center) => sum + center.dot (sagittal), 0.0) / centers.length;
-    let skewness = centers.reduce ((sum, center) => sum + (center.dot (sagittal) - meanY) ** 3, 0.0);
-    if (skewness > 0.0) {
-        sagittal.negate ();
-    }
-    let side = new THREE.Vector3 ().crossVectors (sagittal, normal);
-
-    // extent of the arch in the grid reference frame (side = x, sagittal = y)
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    // extent of the arch in the grid reference frame (side = x, sagittal = y), x measured from the symmetry axis
+    let axisX = axisPoint.dot (side);
+    let halfWidth = 0.0, minY = Infinity, maxY = -Infinity;
     for (let point of allVertices) {
-        let x = point.dot (side);
-        minX = Math.min (minX, x);
-        maxX = Math.max (maxX, x);
+        halfWidth = Math.max (halfWidth, Math.abs (point.dot (side) - axisX));
         minY = Math.min (minY, point.dot (sagittal));
         maxY = Math.max (maxY, point.dot (sagittal));
     }
-    // a deep arch needs a bigger grid, so that its back still fits inside
+    // a deep arch needs a bigger grid, so that its back still fits inside; the grid is centered on the axis, so
+    // its width covers the widest side
     let scale = Math.max (
-        (maxX - minX) / (gridArchWidthRatio * dentalGridWidth),
+        2.0 * halfWidth / (gridArchWidthRatio * dentalGridWidth),
         (maxY - minY) / ((1.0 - gridFrontOffsetRatio - 0.03) * dentalGridHeight)
     );
     // the grid is shifted so that the front of the arch lands at the offset of the reference picture
@@ -376,7 +472,7 @@ function CreateArchGrid (teeth, occlusalDirection)
     // the grid lies at the median height of the tooth tops, i.e. on the chewing surfaces
     let depth = Array.from (toothTops).sort ((a, b) => a - b)[Math.floor (toothTops.length / 2)];
     let origin = new THREE.Vector3 ()
-        .addScaledVector (side, 0.5 * (minX + maxX))
+        .addScaledVector (side, axisX)
         .addScaledVector (sagittal, centerY)
         .addScaledVector (normal, depth);
 
@@ -419,6 +515,104 @@ function GetNearestArchName (model, teeth, up)
         }
     });
     return bestName;
+}
+
+// Recognizes a model containing a single dental arch and returns its orientation in model coordinates: up is the
+// axis (X, Y or Z) along which the teeth are the thinnest, occlusal points from the roots to the chewing surfaces,
+// front points towards the incisors, axisPoint lies on the arch midline, isUpper tells if the chewing surfaces
+// look down (occlusal opposite to up) and gumHeight is the height of the gum margin of the teeth, measured from the
+// origin towards the roots (opposite to occlusal); toothCenters are the centers of the teeth.
+// Returns null for other models, and for models with both arches.
+export function DetectArchOrientation (model)
+{
+    let teeth = GetToothLikeSegments (SegmentTeeth (model));
+    if (teeth.length < 3) {
+        return null;
+    }
+    let min = [Infinity, Infinity, Infinity];
+    let max = [-Infinity, -Infinity, -Infinity];
+    for (let tooth of teeth) {
+        let box = GetBoundingBox (tooth);
+        let [boxMin, boxMax] = [box.GetMin (), box.GetMax ()];
+        [boxMin.x, boxMin.y, boxMin.z].forEach ((value, index) => {
+            min[index] = Math.min (min[index], value);
+        });
+        [boxMax.x, boxMax.y, boxMax.z].forEach ((value, index) => {
+            max[index] = Math.max (max[index], value);
+        });
+    }
+    // an arch is much wider and deeper than the height of its teeth
+    let sizes = max.map ((value, index) => value - min[index]);
+    let upIndex = sizes.indexOf (Math.min (...sizes));
+    if (sizes.some ((size, index) => index !== upIndex && sizes[upIndex] > 0.6 * size)) {
+        return null;
+    }
+    let up = new Coord3D (upIndex === 0 ? 1.0 : 0.0, upIndex === 1 ? 1.0 : 0.0, upIndex === 2 ? 1.0 : 0.0);
+    if (FindArchSplit (teeth, up) !== null) {
+        return null;
+    }
+
+    let modelBox = GetBoundingBox (model);
+    let modelCenter = new Coord3D ((modelBox.GetMin ().x + modelBox.GetMax ().x) / 2.0, (modelBox.GetMin ().y + modelBox.GetMax ().y) / 2.0, (modelBox.GetMin ().z + modelBox.GetMax ().z) / 2.0);
+    let occlusal = GetArchDirections (teeth, up, DotVector3D (modelCenter, up))[0];
+    let normal = new THREE.Vector3 (occlusal.x, occlusal.y, occlusal.z);
+    // tooth vertices as in the grid, so the front side is the same one the grid uses
+    let toothPoints = [];
+    // the teeth segments end at the grooves between teeth and gum: their farthest point from the chewing surfaces
+    // is on the gum margin (the median ignores palate folds taken for teeth)
+    let toothRootHeights = [];
+    let toothCenters = [];
+    for (let tooth of teeth) {
+        let rootHeight = -Infinity;
+        let center = new Coord3D (0.0, 0.0, 0.0);
+        let { vertices } = GetWeldedMesh (tooth);
+        for (let vertex of vertices) {
+            let point = new THREE.Vector3 (vertex.x, vertex.y, vertex.z);
+            toothPoints.push (point);
+            rootHeight = Math.max (rootHeight, -point.dot (normal));
+            center.x += vertex.x / vertices.length;
+            center.y += vertex.y / vertices.length;
+            center.z += vertex.z / vertices.length;
+        }
+        toothRootHeights.push (rootHeight);
+        toothCenters.push (center);
+    }
+    toothRootHeights.sort ((a, b) => a - b);
+    let archPoints = [];
+    model.EnumerateVertices ((vertex) => {
+        archPoints.push (new THREE.Vector3 (vertex.x, vertex.y, vertex.z));
+    });
+    let axes = GetArchAxes (normal, toothPoints, archPoints);
+    if (axes === null) {
+        return null;
+    }
+    return {
+        up : up,
+        occlusal : occlusal,
+        front : new Coord3D (axes.sagittal.x, axes.sagittal.y, axes.sagittal.z),
+        axisPoint : new Coord3D (axes.axisPoint.x, axes.axisPoint.y, axes.axisPoint.z),
+        isUpper : DotVector3D (occlusal, up) < 0.0,
+        gumHeight : toothRootHeights[Math.floor (toothRootHeights.length / 2)],
+        toothCenters : toothCenters
+    };
+}
+
+// Vertices of the arch mesh with the given name (the whole model when no mesh has that name).
+function GetArchVertices (model, archName)
+{
+    let vertices = [];
+    let all = [];
+    model.EnumerateMeshInstances ((meshInstance) => {
+        let isArch = meshInstance.GetMesh ().GetName () === archName;
+        meshInstance.EnumerateVertices ((vertex) => {
+            let point = new THREE.Vector3 (vertex.x, vertex.y, vertex.z);
+            all.push (point);
+            if (isArch) {
+                vertices.push (point);
+            }
+        });
+    });
+    return vertices.length > 0 ? vertices : all;
 }
 
 // Draws the cusp markers and the reference grids of the arches, and keeps them in sync with the arch selection
@@ -587,8 +781,11 @@ export class CuspTool
             for (let direction of new Set (directions)) {
                 let archTeeth = teeth.filter ((_, index) => directions[index] === direction);
                 if (archTeeth.length >= 3) {
-                    let grid = CreateArchGrid (archTeeth, direction);
-                    archGroups.get (direction).add (grid);
+                    let group = archGroups.get (direction);
+                    let grid = CreateArchGrid (archTeeth, direction, GetArchVertices (model, group.userData.arch));
+                    if (grid !== null) {
+                        group.add (grid);
+                    }
                 }
             }
         }

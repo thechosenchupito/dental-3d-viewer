@@ -41,6 +41,12 @@ export class Sidebar
             }
         });
 
+        this.detailsPanel.Init ({
+            onCubeViewSelected : (view) => {
+                this.callbacks.onCubeViewSelected (view);
+            }
+        });
+
         this.settingsPanel.Init ({
             getShadingType : () => {
                 return this.callbacks.getShadingType ();
@@ -97,13 +103,24 @@ export class Sidebar
         this.panelSet.Clear ();
     }
 
+    SetActiveCubeView (view)
+    {
+        this.detailsPanel.SetActiveCubeView (view);
+    }
+
+    SetCubeViewsEnabled (isEnabled)
+    {
+        this.detailsPanel.SetCubeViewsEnabled (isEnabled);
+    }
+
+    // the properties are not shown for the moment: the details panel contains the cube view buttons
     AddObject3DProperties (model, object3D)
     {
-        this.detailsPanel.AddObject3DProperties (model, object3D);
+
     }
 
     AddMaterialProperties (material)
     {
-        this.detailsPanel.AddMaterialProperties (material);
+
     }
 }

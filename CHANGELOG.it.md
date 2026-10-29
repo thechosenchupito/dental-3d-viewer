@@ -14,14 +14,24 @@ Versione inglese: [CHANGELOG.md](./CHANGELOG.md)
 - Pulsante toggle "Show/hide cusps": visibile solo con la griglia attiva e attivo di default ogni volta che si abilita la griglia. Nasconde solo i punti, la griglia resta.
 - Viewer: `RemoveExtraObject` / `ViewerModel.RemoveObject` per rimuovere un singolo oggetto extra.
 - Commenti esplicativi sulle nuove funzioni e sulle modifiche.
+- Viste del cubo: il pannello Details ha sei pulsanti (Top, Bottom, Front, Back, Left, Right), disposti come un cubo aperto, che inquadrano le mesh visibili da ciascuna faccia di un cubo allineato al vettore "up" corrente.
+- Viewer: `FitSphereToWindowFromDirection` e `GetUpVectorDirection`.
+- Vista dell'arcata al caricamento: se il modello è una singola arcata dentale, il vettore "up" viene impostato sull'asse dell'arcata e la camera guarda le superfici masticatorie (dove si trova la griglia) con gli incisivi in alto, come nella griglia di riferimento: vista Top per l'arcata inferiore, Bottom per quella superiore. Le viste del cubo sono allineate alla linea mediana dell'arcata (Front guarda gli incisivi).
+- Website: `DetectArchOrientation` (arcata singola, superiore o inferiore, asse up, direzione degli incisivi).
+- Pulsanti delle viste del cubo: il pulsante della vista attuale è evidenziato (finché la camera non viene ruotata a mano o non cambia il vettore "up"); mentre la camera si sposta verso una vista i pulsanti sono disabilitati e rotazione, pan e zoom con mouse e touch sono ignorati.
+- Viewer/navigazione: `IsCameraAnimating`, `SetUserOrbitHandler` e un callback opzionale `onFinished` per `MoveCamera` / `FitSphereToWindowFromDirection`; una nuova animazione della camera ora sostituisce quella in corso invece di sovrapporsi.
+- Base virtuale del modello per l'arcata superiore, secondo il procedimento "Virtual Base" di 3Shape Ortho Analyzer (base ABO max): quando si carica una singola arcata superiore, la gengiva esterna (vestibolare) viene tagliata 2 mm oltre il bordo gengivale dei denti, mentre il palato viene conservato fino alla linea degli ultimi denti; la base mascellare standard `MAX.stl` (`website/assets/dental/`) prende il posto della gengiva tagliata. Il suo contorno è scalato in larghezza e profondità per contenere tutta la scansione mantenuta con 2 mm di margine, centrato sulla linea mediana del palato con la punta anteriore verso gli incisivi; la sua faccia verso i denti sta all'altezza del taglio intorno ai denti e ha un foro per il palato, e la base è abbastanza spessa da contenere il palato. Il taglio nasconde solo triangoli del modello visualizzato (non vengono né disegnati né selezionati): dati del modello, cuspidi e griglia non cambiano. La base ha un colore gesso (beige), così si distingue dalla scansione, ed è inclusa nell'inquadratura delle viste del cubo. Anche `MAN.stl` (base mandibolare) è copiata, ma non ancora usata.
 
 ## Modificato
+- Per il momento il pannello Details non mostra più le proprietà della mesh o del materiale selezionato: contiene solo i pulsanti delle viste del cubo.
 - Il rilevamento delle cuspidi non è più un pulsante separato: fa parte del caricamento della griglia.
 - I punti delle cuspidi sono più piccoli (raggio pari allo 0,4% della diagonale del modello).
 - La scala della griglia considera anche la profondità dell'arcata, così le arcate profonde ci stanno dentro.
 
 ## Corretto
 
+- Il lato frontale dell'arcata (incisivi) è rilevato dalla larghezza dell'arcata (stretta sugli incisivi, larga sui molari) invece che dall'asimmetria dei centri dei denti, che su alcune arcate inferiori sceglieva il lato sbagliato.
+- L'asse centrale della griglia è allineato alla linea mediana del palato: è l'asse di simmetria speculare dell'intera arcata (palato compreso) vista dal lato occlusale, invece dell'asse principale dei centri dei denti, che i frammenti del palato scambiati per denti potevano ruotare di circa 20°. La griglia è centrata su quell'asse.
 - Filtro dimensione denti ampliato (fino a 2,5x la mediana): i molari grandi non vengono più scartati.
 - I molari distali uniti alla gengiva ora ricevono le cuspidi (vengono recuperate quelle della gengiva all'altezza delle corone).
 - Misura e griglia non interferiscono più: ogni strumento rimuove solo i propri oggetti extra invece di cancellarli tutti.

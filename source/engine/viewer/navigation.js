@@ -250,6 +250,10 @@ export class Navigation
 		this.onMouseClick = null;
 		this.onMouseMove = null;
 		this.onContext = null;
+		this.onUserOrbit = null;
+
+		// the running camera animation (null when the camera is still): the user can not move the camera meanwhile
+		this.animation = null;
 
 		if (this.canvas.addEventListener) {
 			this.canvas.addEventListener ('mousedown', this.OnMouseDown.bind (this));
@@ -282,6 +286,30 @@ export class Navigation
 		this.onContext = onContext;
 	}
 
+	// called when the user rotates the camera with the mouse or with touch
+	SetUserOrbitHandler (onUserOrbit)
+	{
+		this.onUserOrbit = onUserOrbit;
+	}
+
+	IsAnimating ()
+	{
+		return this.animation !== null;
+	}
+
+	// ends the running animation where it is; its onFinished callback is called
+	FinishAnimation ()
+	{
+		if (this.animation === null) {
+			return;
+		}
+		let onFinished = this.animation.onFinished;
+		this.animation = null;
+		if (onFinished) {
+			onFinished ();
+		}
+	}
+
 	GetNavigationMode ()
 	{
 		return this.navigationMode;
@@ -302,10 +330,15 @@ export class Navigation
 		this.camera = camera;
 	}
 
-	MoveCamera (newCamera, stepCount)
+	// onFinished (optional) is called when the camera reaches the new position, also without animation
+	MoveCamera (newCamera, stepCount, onFinished)
 	{
-		function Step (obj, steps, count, index)
+		function Step (obj, animation, steps, count, index)
 		{
+			// a newer animation replaced this one
+			if (obj.animation !== animation) {
+				return;
+			}
 			obj.camera.eye = steps.eye[index];
 			obj.camera.center = steps.center[index];
 			obj.camera.up = steps.up[index];
@@ -313,17 +346,26 @@ export class Navigation
 
 			if (index < count - 1) {
 				requestAnimationFrame (() => {
-					Step (obj, steps, count, index + 1);
+					Step (obj, animation, steps, count, index + 1);
 				});
+			} else {
+				obj.FinishAnimation ();
 			}
 		}
 
+		this.FinishAnimation ();
 		if (newCamera === null) {
+			if (onFinished) {
+				onFinished ();
+			}
 			return;
 		}
 
 		if (stepCount === 0 || CameraIsEqual3D (this.camera, newCamera)) {
 			this.camera = newCamera;
+			if (onFinished) {
+				onFinished ();
+			}
 		} else {
 			let tweenFunc = ParabolicTweenFunction;
 			let steps = {
@@ -331,28 +373,31 @@ export class Navigation
 				center : TweenCoord3D (this.camera.center, newCamera.center, stepCount, tweenFunc),
 				up : TweenCoord3D (this.camera.up, newCamera.up, stepCount, tweenFunc)
 			};
+			let animation = { onFinished : onFinished };
+			this.animation = animation;
 			requestAnimationFrame (() => {
-				Step (this, steps, stepCount, 0);
+				Step (this, animation, steps, stepCount, 0);
 			});
 		}
 
 		this.Update ();
 	}
 
-	GetFitToSphereCamera (center, radius)
+	// the fit keeps the view direction of the given camera (the current one when not given)
+	GetFitToSphereCamera (center, radius, camera)
 	{
 		if (IsZero (radius)) {
 			return null;
 		}
 
-		let fitCamera = this.camera.Clone ();
+		let fitCamera = (camera ? camera : this.camera).Clone ();
 
 		let offsetToOrigo = SubCoord3D (fitCamera.center, center);
 		fitCamera.eye = SubCoord3D (fitCamera.eye, offsetToOrigo);
 		fitCamera.center = center.Clone ();
 
 		let centerEyeDirection = SubCoord3D (fitCamera.eye, fitCamera.center).Normalize ();
-		let fieldOfView = this.camera.fov / 2.0;
+		let fieldOfView = fitCamera.fov / 2.0;
 		if (this.canvas.width < this.canvas.height) {
 			fieldOfView = fieldOfView * this.canvas.width / this.canvas.height;
 		}
@@ -380,7 +425,7 @@ export class Navigation
 			this.onMouseMove (mouseCoords);
 		}
 
-		if (!this.mouse.IsButtonDown ()) {
+		if (!this.mouse.IsButtonDown () || this.IsAnimating ()) {
 			return;
 		}
 
@@ -403,6 +448,7 @@ export class Navigation
 		if (navigationType === NavigationType.Orbit) {
 			let orbitRatio = 0.5;
 			this.Orbit (moveDiff.x * orbitRatio, moveDiff.y * orbitRatio);
+			this.OnUserOrbit ();
 		} else if (navigationType === NavigationType.Pan) {
 			let eyeCenterDistance = CoordDistance3D (this.camera.eye, this.camera.center);
 			let panRatio = 0.001 * eyeCenterDistance;
@@ -446,7 +492,7 @@ export class Navigation
 
 		this.touch.Move (this.canvas, ev);
 		this.clickDetector.Move (this.touch.GetPosition ());
-		if (!this.touch.IsFingerDown ()) {
+		if (!this.touch.IsFingerDown () || this.IsAnimating ()) {
 			return;
 		}
 
@@ -464,6 +510,7 @@ export class Navigation
 		if (navigationType === NavigationType.Orbit) {
 			let orbitRatio = 0.5;
 			this.Orbit (moveDiff.x * orbitRatio, moveDiff.y * orbitRatio);
+			this.OnUserOrbit ();
 		} else if (navigationType === NavigationType.Pan) {
 			let zoomRatio = 0.005;
 			this.Zoom (distanceDiff * zoomRatio);
@@ -493,6 +540,9 @@ export class Navigation
 	{
 		let params = ev || window.event;
 		params.preventDefault ();
+		if (this.IsAnimating ()) {
+			return;
+		}
 
 		let delta = -params.deltaY / 40;
 		let ratio = 0.1;
@@ -502,6 +552,13 @@ export class Navigation
 
 		this.Zoom (ratio);
 		this.Update ();
+	}
+
+	OnUserOrbit ()
+	{
+		if (this.onUserOrbit) {
+			this.onUserOrbit ();
+		}
 	}
 
 	OnContextMenu (ev)

@@ -146,6 +146,23 @@ export class UpVector
         return null;
     }
 
+    // the up direction as a vector, flipped when the up vector is flipped
+    GetDirectionVector ()
+    {
+        let vector = new Coord3D (0.0, 0.0, 0.0);
+        if (this.direction === Direction.X) {
+            vector.x = 1.0;
+        } else if (this.direction === Direction.Y) {
+            vector.y = 1.0;
+        } else if (this.direction === Direction.Z) {
+            vector.z = 1.0;
+        }
+        if (this.isFlipped) {
+            vector.MultiplyScalar (-1.0);
+        }
+        return vector;
+    }
+
     Flip (oldCamera)
     {
         this.isFlipped = !this.isFlipped;
@@ -219,6 +236,16 @@ export class Viewer
     SetContextMenuHandler (onContext)
     {
         this.navigation.SetContextMenuHandler (onContext);
+    }
+
+    SetUserOrbitHandler (onUserOrbit)
+    {
+        this.navigation.SetUserOrbitHandler (onUserOrbit);
+    }
+
+    IsCameraAnimating ()
+    {
+        return this.navigation.IsAnimating ();
     }
 
     SetEdgeSettings (edgeSettings)
@@ -322,6 +349,26 @@ export class Viewer
         this.navigation.MoveCamera (newCamera, animation ? this.settings.animationSteps : 0);
     }
 
+    // Fits the sphere looking from eyeDirection (pointing from the sphere center to the eye) with the given up vector.
+    // onFinished (optional) is called when the camera arrives.
+    FitSphereToWindowFromDirection (boundingSphere, eyeDirection, upDirection, animation, onFinished)
+    {
+        if (boundingSphere === null) {
+            if (onFinished) {
+                onFinished ();
+            }
+            return;
+        }
+        let center = new Coord3D (boundingSphere.center.x, boundingSphere.center.y, boundingSphere.center.z);
+        let directionCamera = this.navigation.GetCamera ().Clone ();
+        directionCamera.center = center.Clone ();
+        directionCamera.eye = center.Clone ().Offset (eyeDirection, 1.0);
+        directionCamera.up = upDirection.Clone ();
+
+        let newCamera = this.navigation.GetFitToSphereCamera (center, boundingSphere.radius, directionCamera);
+        this.navigation.MoveCamera (newCamera, animation ? this.settings.animationSteps : 0, onFinished);
+    }
+
     AdjustClippingPlanes ()
     {
         let boundingSphere = this.GetBoundingSphere ((meshUserData) => {
@@ -376,6 +423,11 @@ export class Viewer
         let animationSteps = animate ? this.settings.animationSteps : 0;
         this.navigation.MoveCamera (newCamera, animationSteps);
         this.Render ();
+    }
+
+    GetUpVectorDirection ()
+    {
+        return this.upVector.GetDirectionVector ();
     }
 
     FlipUpVector ()

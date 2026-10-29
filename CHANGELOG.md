@@ -14,14 +14,24 @@ Italian version: [CHANGELOG.it.md](./CHANGELOG.it.md)
 - "Show/hide cusps" toggle button: visible only when the grid is enabled, on by default every time the grid is enabled. It hides only the markers, the grid stays.
 - Viewer: `RemoveExtraObject` / `ViewerModel.RemoveObject` to remove a single extra object.
 - Explanatory comments on the new functions and changes.
+- Cube views: the Details panel has six buttons (Top, Bottom, Front, Back, Left, Right), laid out like an unfolded cube, that fit the visible meshes from each face of a cube aligned to the current up vector.
+- Viewer: `FitSphereToWindowFromDirection` and `GetUpVectorDirection`.
+- Arch view on load: when the model is a single dental arch, the up vector is set to the arch axis and the camera looks at the chewing surfaces (where the grid lies) with the incisors at the top of the screen, like in the reference grid: Top view for a lower arch, Bottom view for an upper arch. The cube views are aligned to the arch midline (Front faces the incisors).
+- Website: `DetectArchOrientation` (single arch, upper or lower, up axis, direction of the incisors).
+- Cube view buttons: the button of the current view is highlighted (until the camera is rotated by hand or the up vector changes); while the camera moves to a view the buttons are disabled and mouse/touch rotation, pan and zoom are ignored.
+- Viewer/navigation: `IsCameraAnimating`, `SetUserOrbitHandler`, and an optional `onFinished` callback for `MoveCamera` / `FitSphereToWindowFromDirection`; a new camera animation now replaces the running one instead of overlapping with it.
+- Virtual model base for the upper arch, following the "Virtual Base" workflow of 3Shape Ortho Analyzer (ABO max base): when a single upper arch is loaded, the outer (vestibular) gum is cut 2 mm beyond the gum margin of the teeth, while the palate is kept up to the line of the last teeth; the standard maxillary base `MAX.stl` (`website/assets/dental/`) takes the place of the cut gum. Its outline is scaled across and along the arch to enclose the whole kept scan with a 2 mm margin, centered on the palatal midline with its front tip towards the incisors; its face towards the teeth lies at the cut height around the teeth and has a hole for the palate, and the base is thick enough to contain the palate. The cut only hides triangles of the displayed model (they are neither drawn nor picked): the model data, the cusps and the grid are not affected. The base has a plaster (beige) color, so it stands out from the scan, and it is included in the framing of the cube views. `MAN.stl` (mandibular base) is copied too, not used yet.
 
 ## Changed
+- For the moment the Details panel no longer shows the properties of the selected mesh or material: it contains only the cube view buttons.
 - Cusp detection is no longer a separate button: it is part of the grid loading.
 - Cusp markers are smaller (radius 0.4% of the model diagonal).
 - The grid scale also takes the arch depth into account, so deep arches fit inside it.
 
 ## Fixed
 
+- The front side of the arch (incisors) is detected from the arch width (narrow at the incisors, wide at the molars) instead of the skewness of the tooth centers, which picked the wrong side on some lower arches.
+- The grid central axis is aligned with the palatal midline: it is the mirror symmetry axis of the whole arch (palate included) seen from the occlusal side, instead of the main axis of the tooth centers, which palatal fragments taken for teeth could rotate by about 20°. The grid is centered on that axis.
 - Tooth-size filter widened (up to 2.5x the median), so large molars are no longer discarded.
 - Distal molars fused with the gum segment now get cusps too (gum cusps at crown height are recovered).
 - Measure tool and grid no longer interfere: each tool removes only its own extra objects instead of clearing all of them.

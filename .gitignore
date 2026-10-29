@@ -2,3 +2,6 @@ build/*
 plugins/*
 node_modules
 __pycache__
+
+# patient scans (real data, local testing only)
+test/testfiles/dental/human_lower_jaw/[0-9][0-9][0-9][0-9][0-9][0-9]-*/

@@ -29,11 +29,35 @@ function UnitToString (unit)
     return Loc ('Unknown');
 }
 
+// The six views of the cube, placed like an unfolded cube (column and row in a 4x3 grid).
+export const CubeView =
+{
+    Top : 'top',
+    Bottom : 'bottom',
+    Front : 'front',
+    Back : 'back',
+    Left : 'left',
+    Right : 'right'
+};
+
+const cubeViewLayout = [
+    { view : CubeView.Top, name : 'Top', column : 2, row : 1 },
+    { view : CubeView.Left, name : 'Left', column : 1, row : 2 },
+    { view : CubeView.Front, name : 'Front', column : 2, row : 2 },
+    { view : CubeView.Right, name : 'Right', column : 3, row : 2 },
+    { view : CubeView.Back, name : 'Back', column : 4, row : 2 },
+    { view : CubeView.Bottom, name : 'Bottom', column : 2, row : 3 }
+];
+
 export class SidebarDetailsPanel extends SidebarPanel
 {
     constructor (parentDiv)
     {
         super (parentDiv);
+        // for the moment the panel shows only the cube view buttons instead of the properties
+        this.cubeViewButtons = new Map ();
+        this.cubeViewsEnabled = true;
+        this.AddCubeViewButtons ();
     }
 
     GetName ()
@@ -44,6 +68,46 @@ export class SidebarDetailsPanel extends SidebarPanel
     GetIcon ()
     {
         return 'details';
+    }
+
+    // the cube view buttons stay when the model is cleared
+    Clear ()
+    {
+
+    }
+
+    AddCubeViewButtons ()
+    {
+        let grid = AddDiv (this.contentDiv, 'ov_cube_views');
+        for (let item of cubeViewLayout) {
+            let button = AddDiv (grid, 'ov_button outline ov_cube_view_button', Loc (item.name));
+            button.style.gridColumn = item.column.toString ();
+            button.style.gridRow = item.row.toString ();
+            button.setAttribute ('title', Loc (item.name));
+            button.addEventListener ('click', () => {
+                if (this.callbacks !== null && this.cubeViewsEnabled) {
+                    this.callbacks.onCubeViewSelected (item.view);
+                }
+            });
+            this.cubeViewButtons.set (item.view, button);
+        }
+    }
+
+    // Highlights the button of the current view (null when the camera does not look from a cube face).
+    SetActiveCubeView (view)
+    {
+        for (let [buttonView, button] of this.cubeViewButtons) {
+            button.classList.toggle ('selected', buttonView === view);
+        }
+    }
+
+    // The buttons are disabled while the camera moves to a view.
+    SetCubeViewsEnabled (isEnabled)
+    {
+        this.cubeViewsEnabled = isEnabled;
+        for (let button of this.cubeViewButtons.values ()) {
+            button.classList.toggle ('disabled', !isEnabled);
+        }
     }
 
     AddObject3DProperties (model, object3D)
