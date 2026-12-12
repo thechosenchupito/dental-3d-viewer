@@ -76,7 +76,8 @@ div.ov_sidebar_content div.ov_cube_view_button
 	overflow: hidden;
 }
 
-div.ov_sidebar_content div.ov_button.outline.ov_cube_view_button.selected
+div.ov_sidebar_content div.ov_button.outline.ov_cube_view_button.selected,
+div.ov_sidebar_content div.ov_button.outline.ov_model_rotation_button.selected
 {
 	color: var(--ov_button_text_color);
 	background: var(--ov_button_color);
@@ -88,6 +89,45 @@ div.ov_sidebar_content div.ov_cube_view_button.disabled
 	opacity: 0.5;
 	cursor: default;
 	pointer-events: none;
+}
+
+div.ov_sidebar_content div.ov_model_rotation
+{
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: 5px;
+	align-items: center;
+	margin-top: 15px;
+}
+
+div.ov_sidebar_content div.ov_model_rotation_title
+{
+	grid-column: 1 / span 4;
+	font-weight: bold;
+}
+
+div.ov_sidebar_content div.ov_model_rotation_label
+{
+	grid-column: 1 / span 2;
+	font-size: 13px;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	overflow: hidden;
+}
+
+div.ov_sidebar_content div.ov_model_rotation_button
+{
+	padding: 8px 0px;
+	font-size: 13px;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	overflow: hidden;
+	user-select: none;
+}
+
+div.ov_sidebar_content div.ov_model_rotation_reset
+{
+	grid-column: 1 / span 4;
 }
 
 div.ov_sidebar_section

@@ -27,6 +27,7 @@ import { CookieGetBoolVal, CookieSetBoolVal } from './cookiehandler.js';
 import { MeasureTool } from './measuretool.js';
 import { CuspTool, DetectArchOrientation, GetModelUpDirection, SplitModelIntoArches } from './cusptool.js';
 import { CreateArchBase, LoadDentalBase, upperBaseUrl } from './dentalbase.js';
+import { ModelRotation } from './modelrotation.js';
 import { ConvertModelToThreeObject, ModelToThreeConversionOutput, ModelToThreeConversionParams } from '../engine/threejs/threeconverter.js';
 import { CloseAllDialogs } from './dialog.js';
 import { CreateVerticalSplitter } from './splitter.js';
@@ -36,6 +37,21 @@ import { IntersectionMode } from '../engine/viewer/viewermodel.js';
 import { Loc } from '../engine/core/localization.js';
 import { RunTaskAsync } from '../engine/core/taskrunner.js';
 import * as THREE from 'three';
+
+// pause (milliseconds) after the last rotation click before the dental objects are computed again
+const dentalUpdateDelay = 400;
+
+// Replaces the index and the material groups of a geometry. The geometry is disposed first: three.js frees the GPU
+// buffer of an index only together with its geometry, so the buffer of the replaced index would stay allocated.
+function SetGeometryIndex (geometry, index, groups)
+{
+    geometry.dispose ();
+    geometry.setIndex (index);
+    geometry.clearGroups ();
+    for (let group of groups) {
+        geometry.addGroup (group.start, group.count, group.materialIndex);
+    }
+}
 
 const WebsiteUIState =
 {
@@ -214,6 +230,13 @@ export class Website
         this.archBase = null;
         // the displayed three.js object, needed by the cusp tool to place markers and grids
         this.mainThreeObject = null;
+        // rotation of the model data chosen with the rotation buttons, null without a model
+        this.modelRotation = null;
+        // timer of the update of the dental objects after a rotation (see OnModelRotated)
+        this.dentalUpdateTimeout = null;
+        // changes when the model or its rotation changes, so a dental update still waiting for the base file can tell
+        // that it is outdated
+        this.dentalUpdateId = 0;
     }
 
     Load ()
@@ -310,8 +333,10 @@ export class Website
 
         this.measureTool.SetActive (false);
         this.cuspTool.SetGridActive (false, null, null);
+        this.CancelDentalUpdate ();
         this.archFront = null;
         this.archBase = null;
+        this.modelRotation = null;
         this.sidebar.SetActiveCubeView (null);
     }
 
@@ -322,6 +347,9 @@ export class Website
         // the arch split is done again for every newly loaded model
         this.archesSplit = false;
         this.mainThreeObject = threeObject;
+        // the rotation buttons rotate the model data around the center of the loaded model
+        this.modelRotation = new ModelRotation (this.model, threeObject);
+        this.CancelDentalUpdate ();
         this.parameters.fileNameDiv.innerHTML = importResult.mainFile;
         this.viewer.SetMainObject (threeObject);
         this.viewer.SetUpVector (Direction.Y, false);
@@ -329,10 +357,7 @@ export class Website
         this.sidebar.UpdateControlsVisibility ();
         this.FitModelToWindow (true);
         this.archFront = null;
-        if (this.archBase !== null) {
-            this.viewer.RemoveExtraObject (this.archBase);
-            this.archBase = null;
-        }
+        this.RemoveArchBase ();
         this.sidebar.SetActiveCubeView (null);
         // the arch detection segments the teeth: it runs after the model is displayed
         RunTaskAsync (() => {
@@ -351,13 +376,8 @@ export class Website
         if (arch === null) {
             return;
         }
-        let rotation = this.mainThreeObject.quaternion;
-        let ToWorld = (vector) => {
-            let world = new THREE.Vector3 (vector.x, vector.y, vector.z).applyQuaternion (rotation);
-            return new Coord3D (world.x, world.y, world.z);
-        };
         // the viewer supports only X, Y and Z as up vector: take the nearest one, flipped if needed
-        let up = ToWorld (arch.up);
+        let up = this.ModelToWorld (arch.up);
         let components = [up.x, up.y, up.z];
         let upIndex = 0;
         for (let i = 1; i < 3; i++) {
@@ -369,32 +389,61 @@ export class Website
         if (components[upIndex] < 0.0) {
             this.viewer.FlipUpVector ();
         }
-        this.archFront = ToWorld (arch.front);
+        this.archFront = this.ModelToWorld (arch.front);
         if (!arch.isUpper) {
             this.SetCubeView (CubeView.Top, false);
             return;
         }
         // an upper arch gets the virtual model base in place of the outer gum; the view waits for it, so the base is
         // framed too
-        LoadDentalBase (upperBaseUrl, (baseModel) => {
-            if (this.model !== model) {
-                return;
-            }
-            let base = (baseModel !== null ? CreateArchBase (model, arch, baseModel) : null);
-            if (base !== null) {
-                this.archBase = base.object;
-                this.archBase.quaternion.copy (rotation);
-                this.viewer.AddExtraObject (this.archBase);
-                // the gum beyond the cut is hidden: the base takes its place
-                this.HideCutTriangles (base.IsKept);
-            }
+        this.AddArchBase (model, arch, () => {
             this.SetCubeView (CubeView.Bottom, false);
         });
     }
 
+    // Converts a direction of the model to world coordinates (the displayed object is rotated by the model loader).
+    ModelToWorld (vector)
+    {
+        let world = new THREE.Vector3 (vector.x, vector.y, vector.z).applyQuaternion (this.mainThreeObject.quaternion);
+        return new Coord3D (world.x, world.y, world.z);
+    }
+
+    // Loads the virtual base of an upper arch (arch is the result of DetectArchOrientation), places it and hides the gum
+    // beyond its cut. onReady runs also when the base can not be built, but not when the model or its rotation changed
+    // while the base file was loading.
+    AddArchBase (model, arch, onReady)
+    {
+        let updateId = this.dentalUpdateId;
+        LoadDentalBase (upperBaseUrl, (baseModel) => {
+            if (this.model !== model || this.dentalUpdateId !== updateId) {
+                return;
+            }
+            this.RemoveArchBase ();
+            let base = (baseModel !== null ? CreateArchBase (model, arch, baseModel) : null);
+            if (base !== null) {
+                this.archBase = base.object;
+                this.archBase.quaternion.copy (this.mainThreeObject.quaternion);
+                this.viewer.AddExtraObject (this.archBase);
+                // the gum beyond the cut is hidden: the base takes its place
+                this.HideCutTriangles (base.IsKept);
+            }
+            onReady ();
+        });
+    }
+
+    // Removes the virtual base and shows the gum hidden by its cut again.
+    RemoveArchBase ()
+    {
+        if (this.archBase !== null) {
+            this.viewer.RemoveExtraObject (this.archBase);
+            this.archBase = null;
+        }
+        this.ShowCutTriangles ();
+    }
+
     // Hides the triangles of the displayed model that are not kept by IsKept (model coordinates): the geometry index
     // keeps only the other triangles, so the cut part is neither drawn nor picked, while the model data and the tools
-    // working on it are not affected.
+    // working on it are not affected. The uncut index is kept, for ShowCutTriangles and for the next cut.
     HideCutTriangles (IsKept)
     {
         this.mainThreeObject.updateMatrixWorld (true);
@@ -404,6 +453,13 @@ export class Website
                 return;
             }
             let geometry = object.geometry;
+            if (geometry.userData.uncut === undefined) {
+                geometry.userData.uncut = {
+                    index : geometry.getIndex (),
+                    groups : geometry.groups.map ((group) => Object.assign ({}, group))
+                };
+            }
+            let uncut = geometry.userData.uncut;
             let positions = geometry.getAttribute ('position');
             let matrix = new THREE.Matrix4 ().multiplyMatrices (toModel, object.matrixWorld);
             let point = new THREE.Vector3 ();
@@ -411,10 +467,10 @@ export class Website
             for (let i = 0; i < positions.count; i++) {
                 isKept[i] = IsKept (point.fromBufferAttribute (positions, i).applyMatrix4 (matrix)) ? 1 : 0;
             }
-            let index = geometry.getIndex ();
+            let index = uncut.index;
             let GetVertex = (i) => (index !== null ? index.getX (i) : i);
             // the material groups are rebuilt on the filtered index
-            let groups = geometry.groups.length > 0 ? geometry.groups : [{ start : 0, count : (index !== null ? index.count : positions.count), materialIndex : 0 }];
+            let groups = uncut.groups.length > 0 ? uncut.groups : [{ start : 0, count : (index !== null ? index.count : positions.count), materialIndex : 0 }];
             let keptIndex = [];
             let keptGroups = [];
             for (let group of groups) {
@@ -427,15 +483,30 @@ export class Website
                 }
                 keptGroups.push ({ start : start, count : keptIndex.length - start, materialIndex : group.materialIndex });
             }
-            geometry.setIndex (keptIndex);
-            if (geometry.groups.length > 0) {
-                geometry.clearGroups ();
-                for (let group of keptGroups) {
-                    geometry.addGroup (group.start, group.count, group.materialIndex);
-                }
-            }
+            SetGeometryIndex (geometry, keptIndex, uncut.groups.length > 0 ? keptGroups : []);
         });
-        this.viewer.Render ();
+        this.viewer.UpdateMainObject ();
+    }
+
+    // Shows again the triangles hidden by HideCutTriangles.
+    ShowCutTriangles ()
+    {
+        if (this.mainThreeObject === null) {
+            return;
+        }
+        let isChanged = false;
+        this.mainThreeObject.traverse ((object) => {
+            if (!object.isMesh || object.geometry.userData.uncut === undefined) {
+                return;
+            }
+            let uncut = object.geometry.userData.uncut;
+            SetGeometryIndex (object.geometry, uncut.index, uncut.groups);
+            delete object.geometry.userData.uncut;
+            isChanged = true;
+        });
+        if (isChanged) {
+            this.viewer.UpdateMainObject ();
+        }
     }
 
     // Bounding sphere of the visible meshes and of the model base, used to frame the model.
@@ -464,6 +535,8 @@ export class Website
             return;
         }
         let up = GetModelUpDirection (this.viewer, this.mainThreeObject);
+        // the split model copies the vertices with the rotation they have now
+        let splitRotation = this.modelRotation.GetRotation ();
         let splitModel = SplitModelIntoArches (this.model, up);
         if (splitModel === null) {
             onDone ();
@@ -484,6 +557,7 @@ export class Website
                 // the navigator reads the model from the import result: a copy points it to the split model
                 this.importResult = Object.assign (Object.create (Object.getPrototypeOf (this.importResult)), this.importResult, { model : splitModel });
                 this.mainThreeObject = threeObject;
+                this.modelRotation.ReplaceModel (splitModel, threeObject, splitRotation);
                 this.viewer.SetMainObject (threeObject);
                 this.navigator.Clear ();
                 this.navigator.FillTree (this.importResult);
@@ -491,6 +565,75 @@ export class Website
                 onDone ();
             }
         });
+    }
+
+    // Rotates the model data around an axis of the screen (see ModelRotation).
+    RotateModel (direction, angle)
+    {
+        if (this.modelRotation === null) {
+            return;
+        }
+        this.modelRotation.Rotate (this.viewer.GetCamera (), direction, angle);
+        this.OnModelRotated ();
+    }
+
+    ResetModelRotation ()
+    {
+        if (this.modelRotation === null) {
+            return;
+        }
+        this.modelRotation.Reset ();
+        this.OnModelRotated ();
+    }
+
+    // The objects computed on the old orientation are removed at once and computed again on the rotated model after a
+    // short pause, so a series of clicks computes them only once. The camera does not move.
+    OnModelRotated ()
+    {
+        this.CancelDentalUpdate ();
+        this.measureTool.ClearMeasurement ();
+        this.RemoveArchBase ();
+        this.archFront = null;
+        this.cuspTool.RemoveObjects ();
+        this.sidebar.SetActiveCubeView (null);
+        this.viewer.UpdateMainObject ();
+        this.dentalUpdateTimeout = setTimeout (() => {
+            this.dentalUpdateTimeout = null;
+            this.UpdateDentalObjects ();
+        }, dentalUpdateDelay);
+    }
+
+    // Stops the waiting dental update, and the base loading of a running one.
+    CancelDentalUpdate ()
+    {
+        if (this.dentalUpdateTimeout !== null) {
+            clearTimeout (this.dentalUpdateTimeout);
+            this.dentalUpdateTimeout = null;
+        }
+        this.dentalUpdateId += 1;
+    }
+
+    // Recognizes the arch of the rotated model again: the cube views follow its new front, an upper arch gets its base
+    // and its cut again, and the cusps and the grids are computed again when they are shown.
+    UpdateDentalObjects ()
+    {
+        let model = this.model;
+        if (model === null) {
+            return;
+        }
+        let arch = DetectArchOrientation (model);
+        if (arch !== null) {
+            this.archFront = this.ModelToWorld (arch.front);
+            if (arch.isUpper) {
+                this.AddArchBase (model, arch, () => {});
+            }
+        }
+        if (this.cuspTool.IsGridActive ()) {
+            // like the grid button: the arches are split first, which may have failed in the old orientation
+            this.SplitArches (() => {
+                this.cuspTool.Refresh (this.model, this.mainThreeObject);
+            });
+        }
     }
 
     OnModelClicked (button, mouseCoordinates)
@@ -1094,6 +1237,12 @@ export class Website
             },
             onCubeViewSelected : (view) => {
                 this.SetCubeView (view, true);
+            },
+            onModelRotate : (direction, angle) => {
+                this.RotateModel (direction, angle);
+            },
+            onModelRotationReset : () => {
+                this.ResetModelRotation ();
             },
             onResizeRequested : () => {
                 this.layouter.Resize ();

@@ -479,6 +479,13 @@ export class Viewer
         this.Render ();
     }
 
+    // Call after changing the transformation or the geometry of the main object: the edges are generated from them.
+    UpdateMainObject ()
+    {
+        this.mainModel.UpdateEdgeModel ();
+        this.Render ();
+    }
+
     AddExtraObject (object)
     {
         this.extraModel.AddObject (object);

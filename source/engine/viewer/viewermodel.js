@@ -210,6 +210,17 @@ export class ViewerMainModel
         this.UpdatePolygonOffset ();
     }
 
+    // The edges are copies placed with the world matrix of their mesh: they are generated again after the
+    // transformation or the geometry of the meshes changed.
+    UpdateEdgeModel ()
+    {
+        if (this.mainModel.IsEmpty () || !this.edgeSettings.showEdges) {
+            return;
+        }
+        this.ClearEdgeModel ();
+        this.GenerateEdgeModel ();
+    }
+
     GetBoundingBox (needToProcess)
     {
         let hasMesh = false;

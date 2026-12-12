@@ -654,6 +654,11 @@ export class CuspTool
         this.gridButton = button;
     }
 
+    IsGridActive ()
+    {
+        return this.showGrid;
+    }
+
     // Once the model is split into arches, a grid is shown only while its arch mesh is selected.
     SetArchFilter (isActive)
     {
@@ -703,15 +708,27 @@ export class CuspTool
         this.cuspsButton.Show (this.showGrid);
         this.showCusps = true;
         this.cuspsButton.SetSelected (true);
+        this.Refresh (model, mainObject);
+    }
+
+    // Rebuilds the markers and the grids for the given model (e.g. after a rotation), keeping the state of the buttons.
+    Refresh (model, mainObject)
+    {
+        this.RemoveObjects ();
+        if (model === null || !this.showGrid) {
+            return;
+        }
+        this.Show (model, mainObject);
+    }
+
+    // Removes the markers and the grids, for example while the model rotates under them; the state of the tool stays.
+    RemoveObjects ()
+    {
         if (this.extraObject !== null) {
             this.viewer.RemoveExtraObject (this.extraObject);
             this.extraObject = null;
         }
         this.gridObjects = [];
-        if (model === null || !this.showGrid) {
-            return;
-        }
-        this.Show (model, mainObject);
     }
 
     // Uses the viewer up vector as occlusal direction, so the user can pick it with the up vector buttons.

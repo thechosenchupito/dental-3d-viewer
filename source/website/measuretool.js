@@ -283,4 +283,14 @@ export class MeasureTool
         this.markers = [];
         this.tempMarker = null;
     }
+
+    // Removes the markers when the model moves under them; the tool stays active.
+    ClearMeasurement ()
+    {
+        if (!this.isActive) {
+            return;
+        }
+        this.ClearMarkers ();
+        this.UpdatePanel ();
+    }
 }

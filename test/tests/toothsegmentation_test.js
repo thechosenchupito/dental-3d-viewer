@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
 import * as OV from '../../source/engine/main.js';
 import { ImportFile } from '../utils/testfiles.js';
 
@@ -64,7 +66,12 @@ describe ('Tooth Segmentation', function () {
     });
 
     it ('Dense single arch scan', function (done) {
-        ImportFile (new OV.ImporterStl (), 'dental/human_lower_jaw/092226-PLOZZA AYLIN', 'lower.stl', (model) => {
+        // a real patient scan, kept only on the local machine (gitignored): skipped where it is missing
+        let folder = 'dental/human_lower_jaw/092226-P01';
+        if (!fs.existsSync (path.join (path.resolve (), 'test', 'testfiles', folder, 'lower.stl'))) {
+            this.skip ();
+        }
+        ImportFile (new OV.ImporterStl (), folder, 'lower.stl', (model) => {
             let segments = OV.SegmentTeeth (model);
             let total = 0;
             for (let segment of segments) {
