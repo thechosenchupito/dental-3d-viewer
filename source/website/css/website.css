@@ -48,6 +48,19 @@ div.title div.title_right
 	float: right;
 }
 
+div.title_right div.ov_language_select
+{
+	float: left;
+	padding: 4px 5px;
+}
+
+div.title_right div.ov_language_select select.ov_select
+{
+	font-size: 14px;
+	padding: 4px 28px 4px 8px;
+	cursor: pointer;
+}
+
 div.title_right a
 {
 	color: var(--ov_foreground_color);
@@ -340,6 +353,169 @@ div.ov_measure_panel
 	border-radius: 30px;
 	left : 0px;
 	top : 0px;
+}
+
+div.ov_loading_screen
+{
+	position: fixed;
+	left: 0px;
+	top: 0px;
+	right: 0px;
+	bottom: 0px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(0, 0, 0, 0.35);
+	cursor: wait;
+	z-index: 1000;
+}
+
+div.ov_loading_screen div.ov_loading_box
+{
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 15px;
+	min-width: 260px;
+	max-width: 80%;
+	padding: 25px 30px;
+	border-radius: 5px;
+	color: var(--ov_dialog_foreground_color);
+	background: var(--ov_dialog_background_color);
+	box-shadow: 0px 0px 15px rgba(0, 0, 0, 0.3);
+}
+
+@keyframes ov_loading_spinner_kf {
+	0% {
+		transform: rotate(0deg);
+	}
+	100% {
+		transform: rotate(360deg);
+	}
+}
+
+div.ov_loading_screen div.ov_loading_spinner
+{
+	width: 48px;
+	height: 48px;
+	border-radius: 50%;
+	border: 5px solid var(--ov_border_color);
+	border-top-color: var(--ov_button_color);
+	box-sizing: border-box;
+	animation: ov_loading_spinner_kf 1.0s linear infinite;
+}
+
+div.ov_loading_screen div.ov_loading_text
+{
+	font-size: 17px;
+	text-align: center;
+}
+
+div.ov_annotation_overlay
+{
+	position: absolute;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	background: var(--ov_background_color);
+}
+
+div.ov_annotation_overlay canvas.ov_annotation_canvas
+{
+	display: block;
+	touch-action: none;
+}
+
+div.ov_annotation_toolbar
+{
+	position: absolute;
+	top: 10px;
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	padding: 5px 8px;
+	border-radius: 5px;
+	color: var(--ov_dialog_foreground_color);
+	background: var(--ov_dialog_background_color);
+	box-shadow: 0px 0px 10px rgba(0, 0, 0, 0.3);
+	max-width: calc(100% - 20px);
+	flex-wrap: wrap;
+	justify-content: center;
+	user-select: none;
+}
+
+div.ov_annotation_toolbar div.ov_annotation_handle
+{
+	padding: 2px 4px;
+	font-size: 18px;
+	line-height: 18px;
+	color: var(--ov_dialog_foreground_color);
+	opacity: 0.5;
+	cursor: grab;
+	touch-action: none;
+}
+
+div.ov_annotation_toolbar div.ov_annotation_handle.dragging
+{
+	cursor: grabbing;
+}
+
+div.ov_annotation_toolbar div.ov_annotation_button
+{
+	padding: 5px 10px;
+	font-size: 13px;
+	white-space: nowrap;
+}
+
+div.ov_annotation_toolbar div.ov_button.outline.ov_annotation_button.selected
+{
+	color: var(--ov_button_text_color);
+	background: var(--ov_button_color);
+	border: 1px solid var(--ov_button_color);
+}
+
+div.ov_annotation_toolbar div.ov_annotation_button.disabled
+{
+	opacity: 0.4;
+	cursor: default;
+	pointer-events: none;
+}
+
+div.ov_annotation_toolbar div.ov_annotation_separator
+{
+	width: 1px;
+	height: 20px;
+	margin: 0px 3px;
+	background: var(--ov_border_color);
+}
+
+div.ov_annotation_toolbar div.ov_annotation_color
+{
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	border: 2px solid var(--ov_border_color);
+	cursor: pointer;
+	box-sizing: border-box;
+}
+
+div.ov_annotation_toolbar div.ov_annotation_color.selected
+{
+	border: 3px solid var(--ov_button_color);
+}
+
+input.ov_annotation_text_input
+{
+	position: absolute;
+	min-width: 150px;
+	padding: 0px 2px;
+	font-family: Quicksand, sans-serif;
+	background: rgba(255, 255, 255, 0.7);
+	border: 1px dashed var(--ov_button_color);
+	outline: none;
 }
 
 div.ov_measure_panel div.ov_svg_icon

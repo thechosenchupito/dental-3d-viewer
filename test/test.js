@@ -30,6 +30,7 @@ import exporter_test from './tests/exporter_test.js';
 import exportimport_test from './tests/exportimport_test.js';
 import property_test from './tests/property_test.js';
 import parameterlist_test from './tests/parameterlist_test.js';
+import localization_test from './tests/localization_test.js';
 
 process.chdir (path.resolve ());
 SetGlobals ();
@@ -62,3 +63,4 @@ exporter_test ();
 exportimport_test ();
 property_test ();
 parameterlist_test ();
+localization_test ();

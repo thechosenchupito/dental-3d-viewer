@@ -11,7 +11,7 @@ import { MaterialSource, MaterialType } from '../engine/model/material.js';
 import { RGBColorToHexString } from '../engine/model/color.js';
 import { Unit } from '../engine/model/unit.js';
 import { Loc } from '../engine/core/localization.js';
-import { RotationDirection } from './modelrotation.js';
+import { MoveDirection, RotationDirection } from './modelrotation.js';
 
 function UnitToString (unit)
 {
@@ -79,17 +79,46 @@ const rotationRows = [
     }
 ];
 
+// Move steps in model units (millimeters for the dental scans).
+const moveSteps = [0.1, 0.5, 1, 5];
+const defaultMoveStep = 1;
+
+// Rows of the move buttons, relative to the screen.
+const moveRows = [
+    {
+        name : 'Move up/down',
+        buttons : [
+            { direction : MoveDirection.Up, text : '↑', title : 'Move up on the screen' },
+            { direction : MoveDirection.Down, text : '↓', title : 'Move down on the screen' }
+        ]
+    },
+    {
+        name : 'Move left/right',
+        buttons : [
+            { direction : MoveDirection.Left, text : '←', title : 'Move left on the screen' },
+            { direction : MoveDirection.Right, text : '→', title : 'Move right on the screen' }
+        ]
+    },
+    {
+        name : 'Move closer/farther',
+        buttons : [
+            { direction : MoveDirection.Towards, text : '⊙', title : 'Move towards you' },
+            { direction : MoveDirection.Away, text : '⊗', title : 'Move away from you' }
+        ]
+    }
+];
+
 export class SidebarDetailsPanel extends SidebarPanel
 {
     constructor (parentDiv)
     {
         super (parentDiv);
-        // for the moment the panel shows only the cube view and the rotation buttons instead of the properties
+        // for the moment the panel shows only the cube view, rotation and move buttons instead of the properties
         this.cubeViewButtons = new Map ();
         this.cubeViewsEnabled = true;
-        this.rotationStep = defaultRotationStep;
         this.AddCubeViewButtons ();
         this.AddModelRotationButtons ();
+        this.AddModelMoveButtons ();
     }
 
     GetName ()
@@ -126,41 +155,78 @@ export class SidebarDetailsPanel extends SidebarPanel
     }
 
     // Buttons that rotate the model relative to the screen by the selected step, and a button that brings it back to the
-    // orientation of the file. They use the same four columns as the cube views.
+    // orientation of the file.
     AddModelRotationButtons ()
     {
+        this.AddModelTransformButtons ({
+            title : 'Rotate model',
+            steps : rotationSteps,
+            defaultStep : defaultRotationStep,
+            stepSuffix : '°',
+            stepTitle : 'Rotation step',
+            rows : rotationRows,
+            onClick : (direction, step) => this.callbacks.onModelRotate (direction, step),
+            resetText : 'Reset rotation',
+            resetTitle : 'Back to the orientation of the file',
+            onReset : () => this.callbacks.onModelRotationReset ()
+        });
+    }
+
+    // Buttons that move the model relative to the screen by the selected step, and a button that brings it back to the
+    // position of the file.
+    AddModelMoveButtons ()
+    {
+        this.AddModelTransformButtons ({
+            title : 'Move model',
+            steps : moveSteps,
+            defaultStep : defaultMoveStep,
+            stepSuffix : ' mm',
+            stepTitle : 'Move step',
+            rows : moveRows,
+            onClick : (direction, step) => this.callbacks.onModelMove (direction, step),
+            resetText : 'Reset position',
+            resetTitle : 'Back to the position of the file',
+            onReset : () => this.callbacks.onModelMoveReset ()
+        });
+    }
+
+    // A section of the panel with a title, a row of step buttons (one selected), rows of two direction buttons and a
+    // reset button. They use the same four columns as the cube views.
+    AddModelTransformButtons (settings)
+    {
         let grid = AddDiv (this.contentDiv, 'ov_model_rotation');
-        AddDiv (grid, 'ov_model_rotation_title', Loc ('Rotate model'));
+        AddDiv (grid, 'ov_model_rotation_title', Loc (settings.title));
+        let selectedStep = settings.defaultStep;
         let stepButtons = [];
-        for (let step of rotationSteps) {
-            let button = AddDiv (grid, 'ov_button outline ov_model_rotation_button', step.toString () + '°');
-            button.setAttribute ('title', Loc ('Rotation step'));
-            button.classList.toggle ('selected', step === this.rotationStep);
+        for (let step of settings.steps) {
+            let button = AddDiv (grid, 'ov_button outline ov_model_rotation_button', step.toString () + settings.stepSuffix);
+            button.setAttribute ('title', Loc (settings.stepTitle));
+            button.classList.toggle ('selected', step === selectedStep);
             button.addEventListener ('click', () => {
-                this.rotationStep = step;
+                selectedStep = step;
                 for (let stepButton of stepButtons) {
                     stepButton.classList.toggle ('selected', stepButton === button);
                 }
             });
             stepButtons.push (button);
         }
-        for (let row of rotationRows) {
+        for (let row of settings.rows) {
             AddDiv (grid, 'ov_model_rotation_label', Loc (row.name));
             for (let item of row.buttons) {
                 let button = AddDiv (grid, 'ov_button outline ov_model_rotation_button', item.text);
                 button.setAttribute ('title', Loc (item.title));
                 button.addEventListener ('click', () => {
                     if (this.callbacks !== null) {
-                        this.callbacks.onModelRotate (item.direction, this.rotationStep);
+                        settings.onClick (item.direction, selectedStep);
                     }
                 });
             }
         }
-        let resetButton = AddDiv (grid, 'ov_button outline ov_model_rotation_button ov_model_rotation_reset', Loc ('Reset rotation'));
-        resetButton.setAttribute ('title', Loc ('Back to the orientation of the file'));
+        let resetButton = AddDiv (grid, 'ov_button outline ov_model_rotation_button ov_model_rotation_reset', Loc (settings.resetText));
+        resetButton.setAttribute ('title', Loc (settings.resetTitle));
         resetButton.addEventListener ('click', () => {
             if (this.callbacks !== null) {
-                this.callbacks.onModelRotationReset ();
+                settings.onReset ();
             }
         });
     }

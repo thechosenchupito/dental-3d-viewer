@@ -6,6 +6,7 @@ import { SetEventHandler, HandleEvent } from './eventhandler.js';
 import { PluginType, RegisterPlugin } from './pluginregistry.js';
 import { ButtonDialog, ProgressDialog } from './dialog.js';
 import { ShowMessageDialog } from './dialogs.js';
+import { InitLanguage } from './language.js';
 
 import * as Engine from '../engine/main.js';
 export { Engine };
@@ -48,6 +49,8 @@ export function RegisterToolbarPlugin (plugin)
 export function StartWebsite ()
 {
     window.addEventListener ('load', () => {
+        // the language must be set before any text of the interface is created
+        InitLanguage ();
         if (window.self !== window.top) {
             let noEmbeddingDiv = AddDiv (document.body, 'noembed');
             AddDiv (noEmbeddingDiv, null, Loc ('Embedding Online 3D Viewer in an iframe is not supported.'));
@@ -83,6 +86,7 @@ export function StartWebsite ()
 export function StartEmbed ()
 {
     window.addEventListener ('load', () => {
+        InitLanguage ();
         let embed = new Embed ({
             viewerDiv : document.getElementById ('embed_viewer'),
             websiteLinkDiv : document.getElementById ('website_link')

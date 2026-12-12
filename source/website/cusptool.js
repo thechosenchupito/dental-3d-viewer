@@ -597,6 +597,13 @@ export function DetectArchOrientation (model)
     };
 }
 
+// Transformation of the root node of the model (it holds the model rotation) as a three.js matrix: the engine and
+// three.js store the matrices with the same layout.
+function GetRootMatrix (model)
+{
+    return new THREE.Matrix4 ().fromArray (model.GetRootNode ().GetTransformation ().GetMatrix ().Get ());
+}
+
 // Vertices of the arch mesh with the given name (the whole model when no mesh has that name).
 function GetArchVertices (model, archName)
 {
@@ -632,6 +639,11 @@ export class CuspTool
         this.showGrid = false;
         this.model = null;
         this.mainObject = null;
+        // model the markers were computed on, and its root node transformation at that time (see FollowModelTransformation)
+        this.shownModel = null;
+        this.shownRootMatrix = null;
+        // one group of cusp markers per arch, moved with the model when it rotates or moves
+        this.cuspGroups = [];
     }
 
     // The toggle is hidden until the grid is enabled.
@@ -680,13 +692,34 @@ export class CuspTool
     {
         for (let grid of this.gridObjects) {
             grid.visible = !this.archFilter || grid.userData.arch === this.selectedArch;
-            for (let child of grid.children) {
-                if (child.userData.isCusp) {
-                    child.visible = this.showCusps;
-                }
-            }
+        }
+        for (let cuspGroup of this.cuspGroups) {
+            cuspGroup.visible = this.showCusps;
         }
         this.viewer.Render ();
+    }
+
+    // True when markers or grids are shown.
+    HasObjects ()
+    {
+        return this.extraObject !== null;
+    }
+
+    // Called after the model rotation or move changed the root node transformation of the model: the cusp markers
+    // move with the teeth, while the grids stay where they are. Nothing is computed again, so it is immediate. Returns false
+    // when the shown objects belong to another model (they are left as they are).
+    FollowModelTransformation (model)
+    {
+        if (this.extraObject === null || model !== this.shownModel) {
+            return false;
+        }
+        // the markers are in the model coordinates of the time they were computed: root now * (root then)^-1
+        let delta = GetRootMatrix (model).multiply (this.shownRootMatrix.clone ().invert ());
+        for (let cuspGroup of this.cuspGroups) {
+            delta.decompose (cuspGroup.position, cuspGroup.quaternion, cuspGroup.scale);
+        }
+        this.viewer.Render ();
+        return true;
     }
 
     // Enables or disables the grid (and the cusp markers) for the given model.
@@ -729,6 +762,9 @@ export class CuspTool
             this.extraObject = null;
         }
         this.gridObjects = [];
+        this.cuspGroups = [];
+        this.shownModel = null;
+        this.shownRootMatrix = null;
     }
 
     // Uses the viewer up vector as occlusal direction, so the user can pick it with the up vector buttons.
@@ -748,8 +784,10 @@ export class CuspTool
         let extraObject = new THREE.Object3D ();
         extraObject.quaternion.copy (mainObject.quaternion);
 
-        // markers and grids of an arch are shown only while that arch is selected
+        // markers and grids of an arch are shown only while that arch is selected; the markers of an arch are in a
+        // group of their own, which the cusps toggle hides and which follows the model rotation
         let archGroups = new Map ();
+        let cuspGroups = new Map ();
         for (let direction of new Set (directions)) {
             let archTeeth = teeth.filter ((_, index) => directions[index] === direction);
             let group = new THREE.Object3D ();
@@ -757,6 +795,10 @@ export class CuspTool
             archGroups.set (direction, group);
             extraObject.add (group);
             this.gridObjects.push (group);
+            let cuspGroup = new THREE.Object3D ();
+            cuspGroups.set (direction, cuspGroup);
+            group.add (cuspGroup);
+            this.cuspGroups.push (cuspGroup);
         }
 
         {
@@ -777,8 +819,7 @@ export class CuspTool
                 for (let cusp of cusps) {
                     let marker = new THREE.Mesh (new THREE.SphereGeometry (radius, 16, 12), material);
                     marker.position.set (cusp.position.x, cusp.position.y, cusp.position.z);
-                    marker.userData.isCusp = true;
-                    archGroups.get (directions[index]).add (marker);
+                    cuspGroups.get (directions[index]).add (marker);
                     // remembered as crown height reference for the gum cusps
                     toothCusps.push ({ position : cusp.position, direction : directions[index] });
                 }
@@ -788,8 +829,7 @@ export class CuspTool
             for (let cusp of GetGumCusps (segments, teeth, toothCusps, directions)) {
                 let marker = new THREE.Mesh (new THREE.SphereGeometry (radius, 16, 12), material);
                 marker.position.set (cusp.position.x, cusp.position.y, cusp.position.z);
-                marker.userData.isCusp = true;
-                archGroups.get (cusp.direction).add (marker);
+                cuspGroups.get (cusp.direction).add (marker);
             }
         }
 
@@ -807,6 +847,8 @@ export class CuspTool
             }
         }
         this.extraObject = extraObject;
+        this.shownModel = model;
+        this.shownRootMatrix = GetRootMatrix (model);
         this.viewer.AddExtraObject (extraObject);
         this.UpdateGridVisibility ();
     }

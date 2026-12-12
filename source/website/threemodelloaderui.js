@@ -8,10 +8,46 @@ import { Loc } from '../engine/core/localization.js';
 
 export class ThreeModelLoaderUI
 {
-    constructor ()
+    // loadingScreen (optional) replaces the progress dialog while the model loads
+    constructor (loadingScreen = null)
     {
         this.modelLoader = new ThreeModelLoader ();
         this.modalDialog = null;
+        this.loadingScreen = loadingScreen;
+    }
+
+    // The progress of a model load: the loading screen when there is one, otherwise the progress dialog.
+    CreateProgress ()
+    {
+        let loadingScreen = this.loadingScreen;
+        if (loadingScreen !== null) {
+            let isOpen = false;
+            let text = '';
+            return {
+                Init : (newText) => {
+                    text = newText;
+                },
+                Open : () => {
+                    if (!isOpen) {
+                        isOpen = true;
+                        loadingScreen.Show (text);
+                    }
+                },
+                SetText : (newText) => {
+                    text = newText;
+                    if (isOpen) {
+                        loadingScreen.SetText (text);
+                    }
+                },
+                Close : () => {
+                    if (isOpen) {
+                        isOpen = false;
+                        loadingScreen.Hide ();
+                    }
+                }
+            };
+        }
+        return new ProgressDialog ();
     }
 
     LoadModel (inputFiles, settings, callbacks)
@@ -25,7 +61,7 @@ export class ThreeModelLoaderUI
             onLoadStart : () => {
                 this.CloseDialogIfOpen ();
                 callbacks.onStart ();
-                progressDialog = new ProgressDialog ();
+                progressDialog = this.CreateProgress ();
                 progressDialog.Init (Loc ('Loading Model'));
                 progressDialog.Open ();
             },

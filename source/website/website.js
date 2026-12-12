@@ -16,7 +16,7 @@ import { ThreeModelLoaderUI } from './threemodelloaderui.js';
 import { Toolbar } from './toolbar.js';
 import { DownloadModel, ShowExportDialog } from './exportdialog.js';
 import { ShowSnapshotDialog } from './snapshotdialog.js';
-import { AddSvgIconElement, GetFilesFromDataTransfer, InstallTooltip, IsSmallWidth } from './utils.js';
+import { AddSelect, AddSvgIconElement, GetFilesFromDataTransfer, InstallTooltip, IsSmallWidth } from './utils.js';
 import { ShowOpenUrlDialog } from './openurldialog.js';
 import { ShowSharingDialog } from './sharingdialog.js';
 import { GetDefaultMaterials, ReplaceDefaultMaterialsColor } from '../engine/model/modelutils.js';
@@ -28,6 +28,9 @@ import { MeasureTool } from './measuretool.js';
 import { CuspTool, DetectArchOrientation, GetModelUpDirection, SplitModelIntoArches } from './cusptool.js';
 import { CreateArchBase, LoadDentalBase, upperBaseUrl } from './dentalbase.js';
 import { ModelRotation } from './modelrotation.js';
+import { AnnotationTool } from './annotationtool.js';
+import { LoadingScreen } from './loadingscreen.js';
+import { ChangeLanguage, GetLanguageCode, Languages } from './language.js';
 import { ConvertModelToThreeObject, ModelToThreeConversionOutput, ModelToThreeConversionParams } from '../engine/threejs/threeconverter.js';
 import { CloseAllDialogs } from './dialog.js';
 import { CreateVerticalSplitter } from './splitter.js';
@@ -35,7 +38,6 @@ import { EnumeratePlugins, PluginType } from './pluginregistry.js';
 import { EnvironmentSettings } from '../engine/viewer/shadingmodel.js';
 import { IntersectionMode } from '../engine/viewer/viewermodel.js';
 import { Loc } from '../engine/core/localization.js';
-import { RunTaskAsync } from '../engine/core/taskrunner.js';
 import * as THREE from 'three';
 
 // pause (milliseconds) after the last rotation click before the dental objects are computed again
@@ -63,13 +65,14 @@ const WebsiteUIState =
 
 class WebsiteLayouter
 {
-    constructor (parameters, navigator, sidebar, viewer, measureTool)
+    constructor (parameters, navigator, sidebar, viewer, measureTool, annotationTool)
     {
         this.parameters = parameters;
         this.navigator = navigator;
         this.sidebar = sidebar;
         this.viewer = viewer;
         this.measureTool = measureTool;
+        this.annotationTool = annotationTool;
         this.limits = {
             minPanelWidth : 290,
             minCanvasWidth : 100
@@ -199,6 +202,7 @@ class WebsiteLayouter
         this.viewer.Resize (contentWidth - safetyMargin, contentHeight);
 
         this.measureTool.Resize ();
+        this.annotationTool.Resize ();
     }
 }
 
@@ -212,15 +216,19 @@ export class Website
         this.viewer = new Viewer ();
         this.measureTool = new MeasureTool (this.viewer, this.settings);
         this.cuspTool = new CuspTool (this.viewer);
+        // snapshot mode: frozen view with pen and text notes
+        this.annotationTool = new AnnotationTool (this.viewer);
         this.hashHandler = new HashHandler ();
         this.toolbar = new Toolbar (this.parameters.toolbarDiv);
         this.navigator = new Navigator (this.parameters.navigatorDiv);
         this.sidebar = new Sidebar (this.parameters.sidebarDiv, this.settings);
-        this.modelLoaderUI = new ThreeModelLoaderUI ();
+        // covers the page while the model loads and while the dental steps run
+        this.loadingScreen = new LoadingScreen ();
+        this.modelLoaderUI = new ThreeModelLoaderUI (this.loadingScreen);
         this.themeHandler = new ThemeHandler ();
         this.highlightColor = new RGBColor (142, 201, 240);
         this.uiState = WebsiteUIState.Undefined;
-        this.layouter = new WebsiteLayouter (this.parameters, this.navigator, this.sidebar, this.viewer, this.measureTool);
+        this.layouter = new WebsiteLayouter (this.parameters, this.navigator, this.sidebar, this.viewer, this.measureTool, this.annotationTool);
         this.model = null;
         // direction towards the incisors when the model is a single dental arch (world coordinates), used by the
         // cube views; null for other models
@@ -232,7 +240,7 @@ export class Website
         this.mainThreeObject = null;
         // rotation of the model data chosen with the rotation buttons, null without a model
         this.modelRotation = null;
-        // timer of the update of the dental objects after a rotation (see OnModelRotated)
+        // timer of the update of the dental objects after a rotation or a move (see OnModelTransformed)
         this.dentalUpdateTimeout = null;
         // changes when the model or its rotation changes, so a dental update still waiting for the base file can tell
         // that it is outdated
@@ -254,6 +262,7 @@ export class Website
                 }
             });
         });
+        this.InitLanguageSelect ();
 
         this.InitViewer ();
         this.InitToolbar ();
@@ -332,6 +341,7 @@ export class Website
         this.sidebar.Clear ();
 
         this.measureTool.SetActive (false);
+        this.annotationTool.SetActive (false, false);
         this.cuspTool.SetGridActive (false, null, null);
         this.CancelDentalUpdate ();
         this.archFront = null;
@@ -359,9 +369,10 @@ export class Website
         this.archFront = null;
         this.RemoveArchBase ();
         this.sidebar.SetActiveCubeView (null);
-        // the arch detection segments the teeth: it runs after the model is displayed
-        RunTaskAsync (() => {
+        // the arch detection segments the teeth: it runs after the model is displayed, behind the loading screen
+        this.loadingScreen.Run (Loc ('Recognizing the dental arch'), (done) => {
             this.SetArchView (importResult.model);
+            done ();
         });
     }
 
@@ -394,11 +405,14 @@ export class Website
             this.SetCubeView (CubeView.Top, false);
             return;
         }
-        // an upper arch gets the virtual model base in place of the outer gum; the view waits for it, so the base is
-        // framed too
-        this.AddArchBase (model, arch, () => {
-            this.SetCubeView (CubeView.Bottom, false);
-        });
+        // The virtual model base is disabled for now. To enable it again, restore the AddArchBase call below in place
+        // of the SetCubeView call, and the one in UpdateDentalObjects.
+        // An upper arch gets the virtual model base in place of the outer gum; the view waits for it, so the base is
+        // framed too.
+        // this.AddArchBase (model, arch, () => {
+        //     this.SetCubeView (CubeView.Bottom, false);
+        // });
+        this.SetCubeView (CubeView.Bottom, false);
     }
 
     // Converts a direction of the model to world coordinates (the displayed object is rotated by the model loader).
@@ -535,8 +549,8 @@ export class Website
             return;
         }
         let up = GetModelUpDirection (this.viewer, this.mainThreeObject);
-        // the split model copies the vertices with the rotation they have now
-        let splitRotation = this.modelRotation.GetRotation ();
+        // the split model copies the vertices with the rotation and the move they have now
+        let splitMatrix = this.modelRotation.GetMatrix ();
         let splitModel = SplitModelIntoArches (this.model, up);
         if (splitModel === null) {
             onDone ();
@@ -557,7 +571,7 @@ export class Website
                 // the navigator reads the model from the import result: a copy points it to the split model
                 this.importResult = Object.assign (Object.create (Object.getPrototypeOf (this.importResult)), this.importResult, { model : splitModel });
                 this.mainThreeObject = threeObject;
-                this.modelRotation.ReplaceModel (splitModel, threeObject, splitRotation);
+                this.modelRotation.ReplaceModel (splitModel, threeObject, splitMatrix);
                 this.viewer.SetMainObject (threeObject);
                 this.navigator.Clear ();
                 this.navigator.FillTree (this.importResult);
@@ -574,7 +588,7 @@ export class Website
             return;
         }
         this.modelRotation.Rotate (this.viewer.GetCamera (), direction, angle);
-        this.OnModelRotated ();
+        this.OnModelTransformed ();
     }
 
     ResetModelRotation ()
@@ -583,20 +597,43 @@ export class Website
             return;
         }
         this.modelRotation.Reset ();
-        this.OnModelRotated ();
+        this.OnModelTransformed ();
     }
 
-    // The objects computed on the old orientation are removed at once and computed again on the rotated model after a
-    // short pause, so a series of clicks computes them only once. The camera does not move.
-    OnModelRotated ()
+    // Moves the model data along an axis of the screen (see ModelRotation).
+    MoveModel (direction, distance)
+    {
+        if (this.modelRotation === null) {
+            return;
+        }
+        this.modelRotation.Move (this.viewer.GetCamera (), direction, distance);
+        this.OnModelTransformed ();
+    }
+
+    ResetModelMove ()
+    {
+        if (this.modelRotation === null) {
+            return;
+        }
+        this.modelRotation.ResetMove ();
+        this.OnModelTransformed ();
+    }
+
+    // After a rotation or a move only the model moves: the reference grids stay where they are and the cusp markers
+    // follow the teeth, without computing anything again, so it is immediate. The camera, the up vector and the front of the cube views
+    // do not move either. The measurement and the base, which belong to the old orientation, are removed. When the
+    // grid is on but nothing was built (e.g. the split failed in the old orientation), the arches are split and the
+    // grids are built again after a short pause, so a series of clicks computes them only once.
+    OnModelTransformed ()
     {
         this.CancelDentalUpdate ();
         this.measureTool.ClearMeasurement ();
         this.RemoveArchBase ();
-        this.archFront = null;
-        this.cuspTool.RemoveObjects ();
         this.sidebar.SetActiveCubeView (null);
         this.viewer.UpdateMainObject ();
+        if (this.cuspTool.FollowModelTransformation (this.model) || !this.cuspTool.IsGridActive ()) {
+            return;
+        }
         this.dentalUpdateTimeout = setTimeout (() => {
             this.dentalUpdateTimeout = null;
             this.UpdateDentalObjects ();
@@ -613,27 +650,61 @@ export class Website
         this.dentalUpdateId += 1;
     }
 
-    // Recognizes the arch of the rotated model again: the cube views follow its new front, an upper arch gets its base
-    // and its cut again, and the cusps and the grids are computed again when they are shown.
+    // Runs after a rotation only when the grid is on but nothing was built: recognizes the arch of the rotated model
+    // again (the cube views follow its new front, an upper arch would get its base and its cut again, disabled for
+    // now), splits the arches and builds the cusps and the grids.
     UpdateDentalObjects ()
     {
-        let model = this.model;
-        if (model === null) {
+        this.loadingScreen.Run (Loc ('Recognizing the dental arch'), (done) => {
+            let model = this.model;
+            if (model === null) {
+                done ();
+                return;
+            }
+            let arch = DetectArchOrientation (model);
+            if (arch !== null) {
+                this.archFront = this.ModelToWorld (arch.front);
+                // virtual model base disabled for now (see SetArchView)
+                // if (arch.isUpper) {
+                //     this.AddArchBase (model, arch, () => {});
+                // }
+            }
+            if (this.cuspTool.IsGridActive ()) {
+                // like the grid button: the arches are split first, which may have failed in the old orientation
+                this.RunGridSteps (() => {
+                    this.cuspTool.Refresh (this.model, this.mainThreeObject);
+                });
+            }
+            done ();
+        });
+    }
+
+    // Splits the arches (once) and then runs showObjects, which builds the cusps and the grids. Both steps segment
+    // the teeth and block the page for a while, so each one runs behind the loading screen with its own text.
+    RunGridSteps (showObjects)
+    {
+        let ShowObjects = () => {
+            this.loadingScreen.Run (Loc ('Detecting the cusps and aligning the grids'), (done) => {
+                if (this.model !== null) {
+                    showObjects ();
+                }
+                done ();
+            });
+        };
+        if (this.archesSplit) {
+            ShowObjects ();
             return;
         }
-        let arch = DetectArchOrientation (model);
-        if (arch !== null) {
-            this.archFront = this.ModelToWorld (arch.front);
-            if (arch.isUpper) {
-                this.AddArchBase (model, arch, () => {});
+        this.loadingScreen.Run (Loc ('Splitting the arches'), (done) => {
+            if (this.model === null) {
+                done ();
+                return;
             }
-        }
-        if (this.cuspTool.IsGridActive ()) {
-            // like the grid button: the arches are split first, which may have failed in the old orientation
             this.SplitArches (() => {
-                this.cuspTool.Refresh (this.model, this.mainThreeObject);
+                ShowObjects ();
+                done ();
             });
-        }
+        });
     }
 
     OnModelClicked (button, mouseCoordinates)
@@ -1108,7 +1179,7 @@ export class Website
                 this.cuspTool.SetGridActive (false, this.model, this.mainThreeObject);
                 return;
             }
-            this.SplitArches (() => {
+            this.RunGridSteps (() => {
                 this.cuspTool.SetGridActive (true, this.model, this.mainThreeObject);
             });
         });
@@ -1118,6 +1189,11 @@ export class Website
             this.cuspTool.SetCuspsVisible (isSelected);
         });
         this.cuspTool.SetCuspsButton (cuspsToggleButton);
+        // freezes the aligned view into a snapshot to annotate with the pen and with text
+        let annotationToolButton = AddPushButton (this.toolbar, 'snapshot', Loc ('Lock the view as a snapshot and annotate it (pen and text)'), ['only_full_width', 'only_on_model'], (isSelected) => {
+            this.annotationTool.SetActive (isSelected, true);
+        });
+        this.annotationTool.SetButton (annotationToolButton);
         AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
         AddButton (this.toolbar, 'download', Loc ('Download'), ['only_full_width', 'only_on_model'], () => {
             HandleEvent ('model_downloaded', '');
@@ -1244,6 +1320,12 @@ export class Website
             onModelRotationReset : () => {
                 this.ResetModelRotation ();
             },
+            onModelMove : (direction, distance) => {
+                this.MoveModel (direction, distance);
+            },
+            onModelMoveReset : () => {
+                this.ResetModelMove ();
+            },
             onResizeRequested : () => {
                 this.layouter.Resize ();
             },
@@ -1362,6 +1444,23 @@ export class Website
         let showSidebar = CookieGetBoolVal ('ov_show_sidebar', true);
         this.navigator.ShowPanels (showNavigator);
         this.sidebar.ShowPanels (showSidebar);
+    }
+
+    // Language selector at the right of the header, always visible. The page is reloaded in the new language: a
+    // loaded model would be lost, so it asks first.
+    InitLanguageSelect ()
+    {
+        let container = AddDomElement (this.parameters.headerButtonsDiv, 'div', 'ov_language_select');
+        let currentIndex = Languages.findIndex ((language) => language.code === GetLanguageCode ());
+        let select = AddSelect (container, Languages.map ((language) => language.name), currentIndex, (index) => {
+            if (this.model !== null && !window.confirm (Loc ('Changing the language reloads the page and closes the loaded model. Continue?'))) {
+                select.selectedIndex = currentIndex;
+                return;
+            }
+            ChangeLanguage (Languages[index].code);
+        });
+        select.setAttribute ('title', Loc ('Language'));
+        select.setAttribute ('aria-label', Loc ('Language'));
     }
 
     CreateHeaderButton (icon, title, link)

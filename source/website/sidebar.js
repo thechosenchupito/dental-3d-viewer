@@ -50,6 +50,12 @@ export class Sidebar
             },
             onModelRotationReset : () => {
                 this.callbacks.onModelRotationReset ();
+            },
+            onModelMove : (direction, distance) => {
+                this.callbacks.onModelMove (direction, distance);
+            },
+            onModelMoveReset : () => {
+                this.callbacks.onModelMoveReset ();
             }
         });
 
@@ -119,7 +125,7 @@ export class Sidebar
         this.detailsPanel.SetCubeViewsEnabled (isEnabled);
     }
 
-    // the properties are not shown for the moment: the details panel contains the cube view and rotation buttons
+    // the properties are not shown for the moment: the details panel contains the cube view, rotation and move buttons
     AddObject3DProperties (model, object3D)
     {
 
