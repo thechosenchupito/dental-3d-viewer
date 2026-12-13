@@ -96,6 +96,23 @@ export class ModelRotation
         return matrix;
     }
 
+    // Rotation and move as plain numbers, to store them (see session.js).
+    GetState ()
+    {
+        return {
+            rotation : this.rotation.toArray (),
+            translation : this.translation.toArray ()
+        };
+    }
+
+    // Brings back a rotation and a move returned by GetState.
+    SetState (state)
+    {
+        this.rotation.fromArray (state.rotation);
+        this.translation.fromArray (state.translation);
+        this.Apply ();
+    }
+
     // Continues with a model whose vertices already contain bakedMatrix (the arch split model, made when the
     // transformation was bakedMatrix, see GetMatrix) and with its three.js object.
     ReplaceModel (model, mainObject, bakedMatrix)

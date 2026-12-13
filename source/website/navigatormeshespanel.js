@@ -83,6 +83,8 @@ export class NavigatorMeshesPanel extends NavigatorPanel
 
         this.popupDiv = AddDiv (this.panelDiv, 'ov_navigator_info_panel');
         this.materialsButton = new NavigatorMaterialsPopupButton (this.popupDiv);
+        // hidden for the dental use: an STL scan has no materials (the button is kept, only its row is not shown)
+        ShowDomElement (this.popupDiv, false);
     }
 
     GetName ()
@@ -190,42 +192,43 @@ export class NavigatorMeshesPanel extends NavigatorPanel
             });
         }
 
-        function UpdateButtonsStatus (buttons, mode)
-        {
-            let showTree = (mode === MeshesPanelMode.TreeView);
-            if (showTree) {
-                buttons.flatList.iconDiv.classList.remove ('selected');
-                buttons.treeView.iconDiv.classList.add ('selected');
-            } else {
-                buttons.flatList.iconDiv.classList.add ('selected');
-                buttons.treeView.iconDiv.classList.remove ('selected');
-            }
-            ShowDomElement (buttons.separator, showTree);
-            ShowDomElement (buttons.expandAll.div, showTree);
-            ShowDomElement (buttons.collapseAll.div, showTree);
-        }
+        // used only by the hidden flat list / tree view buttons
+        // function UpdateButtonsStatus (buttons, mode)
+        // {
+        //     let showTree = (mode === MeshesPanelMode.TreeView);
+        //     if (showTree) {
+        //         buttons.flatList.iconDiv.classList.remove ('selected');
+        //         buttons.treeView.iconDiv.classList.add ('selected');
+        //     } else {
+        //         buttons.flatList.iconDiv.classList.add ('selected');
+        //         buttons.treeView.iconDiv.classList.remove ('selected');
+        //     }
+        //     ShowDomElement (buttons.separator, showTree);
+        //     ShowDomElement (buttons.expandAll.div, showTree);
+        //     ShowDomElement (buttons.collapseAll.div, showTree);
+        // }
 
-        function UpdateView (panel, importResult)
-        {
-            let hiddenMeshInstanceIds = [];
-            panel.EnumerateMeshItems ((meshItem) => {
-                if (!meshItem.IsVisible ()) {
-                    hiddenMeshInstanceIds.push (meshItem.GetMeshInstanceId ());
-                }
-                return true;
-            });
+        // function UpdateView (panel, importResult)
+        // {
+        //     let hiddenMeshInstanceIds = [];
+        //     panel.EnumerateMeshItems ((meshItem) => {
+        //         if (!meshItem.IsVisible ()) {
+        //             hiddenMeshInstanceIds.push (meshItem.GetMeshInstanceId ());
+        //         }
+        //         return true;
+        //     });
 
-            panel.ClearMeshTree ();
-            panel.FillMeshTree (importResult.model);
+        //     panel.ClearMeshTree ();
+        //     panel.FillMeshTree (importResult.model);
 
-            for (let meshInstanceId of hiddenMeshInstanceIds) {
-                let meshItem = panel.GetMeshItem (meshInstanceId);
-                meshItem.SetVisible (false, NavigatorItemRecurse.Parents);
-            }
+        //     for (let meshInstanceId of hiddenMeshInstanceIds) {
+        //         let meshItem = panel.GetMeshItem (meshInstanceId);
+        //         meshItem.SetVisible (false, NavigatorItemRecurse.Parents);
+        //     }
 
-            UpdateButtonsStatus (panel.buttons, panel.mode);
-            panel.callbacks.onViewTypeChanged ();
-        }
+        //     UpdateButtonsStatus (panel.buttons, panel.mode);
+        //     panel.callbacks.onViewTypeChanged ();
+        // }
 
         this.buttons = {
             flatList : {
@@ -278,31 +281,32 @@ export class NavigatorMeshesPanel extends NavigatorPanel
                 this.callbacks.onNodeFitToWindow (nodeId);
             });
         } else {
-            CreateButton (this.buttonsDiv, this.buttons.flatList, null, () => {
-                if (this.mode === MeshesPanelMode.FlatList) {
-                    return;
-                }
-                this.mode = MeshesPanelMode.FlatList;
-                UpdateView (this, importResult);
-            });
+            // hidden for the dental use: a scan has one or two meshes, there is no hierarchy to browse
+            // CreateButton (this.buttonsDiv, this.buttons.flatList, null, () => {
+            //     if (this.mode === MeshesPanelMode.FlatList) {
+            //         return;
+            //     }
+            //     this.mode = MeshesPanelMode.FlatList;
+            //     UpdateView (this, importResult);
+            // });
 
-            CreateButton (this.buttonsDiv, this.buttons.treeView, null, () => {
-                if (this.mode === MeshesPanelMode.TreeView) {
-                    return;
-                }
-                this.mode = MeshesPanelMode.TreeView;
-                UpdateView (this, importResult);
-            });
+            // CreateButton (this.buttonsDiv, this.buttons.treeView, null, () => {
+            //     if (this.mode === MeshesPanelMode.TreeView) {
+            //         return;
+            //     }
+            //     this.mode = MeshesPanelMode.TreeView;
+            //     UpdateView (this, importResult);
+            // });
 
-            this.buttons.separator = AddDiv (this.buttonsDiv, 'ov_navigator_buttons_separator');
+            // this.buttons.separator = AddDiv (this.buttonsDiv, 'ov_navigator_buttons_separator');
 
-            CreateButton (this.buttonsDiv, this.buttons.expandAll, null, () => {
-                this.rootItem.ExpandAll (true);
-            });
+            // CreateButton (this.buttonsDiv, this.buttons.expandAll, null, () => {
+            //     this.rootItem.ExpandAll (true);
+            // });
 
-            CreateButton (this.buttonsDiv, this.buttons.collapseAll, null, () => {
-                this.rootItem.ExpandAll (false);
-            });
+            // CreateButton (this.buttonsDiv, this.buttons.collapseAll, null, () => {
+            //     this.rootItem.ExpandAll (false);
+            // });
 
             CreateButton (this.buttonsDiv, this.buttons.showHideMeshes, 'right', () => {
                 let nodeId = this.rootItem.GetNodeId ();
@@ -314,7 +318,7 @@ export class NavigatorMeshesPanel extends NavigatorPanel
                 this.callbacks.onNodeFitToWindow (nodeId);
             });
 
-            UpdateButtonsStatus (this.buttons, this.mode);
+            // UpdateButtonsStatus (this.buttons, this.mode);
         }
     }
 

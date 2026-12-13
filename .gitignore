@@ -1,6 +1,9 @@
 build/*
 plugins/*
 node_modules
+# desktop app: prepared website and built executables
+desktop/app/
+desktop/dist/
 __pycache__
 
 # patient scans (real data, local testing only)

@@ -1,6 +1,8 @@
 import { RGBColor, RGBColorToHexString, RGBAColor, RGBAColorToHexString, ColorComponentFromFloat } from '../engine/model/color.js';
 import { AddDiv, AddDomElement, ShowDomElement, SetDomElementOuterHeight } from '../engine/viewer/domutils.js';
-import { AddRangeSlider, AddToggle, AddCheckbox } from '../website/utils.js';
+// AddRangeSlider and AddToggle are used only by the hidden edge controls
+// import { AddRangeSlider, AddToggle, AddCheckbox } from '../website/utils.js';
+import { AddCheckbox } from '../website/utils.js';
 import { CalculatePopupPositionToElementTopLeft } from './dialogs.js';
 import { PopupDialog } from './dialog.js';
 import { Settings } from './settings.js';
@@ -228,78 +230,79 @@ class SettingsModelDisplaySection extends SettingsSection
             this.callbacks.onBackgroundColorChanged ();
         });
 
-        this.environmentMapPhongDiv = AddDiv (this.contentDiv, 'ov_sidebar_parameter');
-        this.environmentMapPhongInput = AddDiv (this.environmentMapPhongDiv, 'ov_sidebar_image_picker');
-        AddDiv (this.environmentMapPhongDiv, null, Loc ('Background Image'));
-        this.environmentMapPhongInput.addEventListener ('click', () => {
-            this.environmentMapPopup = new EnvironmentMapPopup ();
-            this.environmentMapPopup.ShowPopup (this.environmentMapPhongInput, ShadingType.Phong, this.settings, {
-                getProjectionMode : () => {
-                    return this.callbacks.getProjectionMode ();
-                },
-                onEnvironmentMapChanged : () => {
-                    this.UpdateEnvironmentMap ();
-                    this.callbacks.onEnvironmentMapChanged ();
-                }
-            });
-        });
+        // hidden for the dental use: background image, environment and edges (the other methods check for null)
+        // this.environmentMapPhongDiv = AddDiv (this.contentDiv, 'ov_sidebar_parameter');
+        // this.environmentMapPhongInput = AddDiv (this.environmentMapPhongDiv, 'ov_sidebar_image_picker');
+        // AddDiv (this.environmentMapPhongDiv, null, Loc ('Background Image'));
+        // this.environmentMapPhongInput.addEventListener ('click', () => {
+        //     this.environmentMapPopup = new EnvironmentMapPopup ();
+        //     this.environmentMapPopup.ShowPopup (this.environmentMapPhongInput, ShadingType.Phong, this.settings, {
+        //         getProjectionMode : () => {
+        //             return this.callbacks.getProjectionMode ();
+        //         },
+        //         onEnvironmentMapChanged : () => {
+        //             this.UpdateEnvironmentMap ();
+        //             this.callbacks.onEnvironmentMapChanged ();
+        //         }
+        //     });
+        // });
 
-        this.environmentMapPbrDiv = AddDiv (this.contentDiv, 'ov_sidebar_parameter');
-        this.environmentMapPbrInput = AddDiv (this.environmentMapPbrDiv, 'ov_sidebar_image_picker');
-        AddDiv (this.environmentMapPbrDiv, null, Loc ('Environment'));
-        this.environmentMapPbrInput.addEventListener ('click', () => {
-            this.environmentMapPopup = new EnvironmentMapPopup ();
-            this.environmentMapPopup.ShowPopup (this.environmentMapPbrInput, ShadingType.Physical, this.settings, {
-                getProjectionMode : () => {
-                    return this.callbacks.getProjectionMode ();
-                },
-                onEnvironmentMapChanged : () => {
-                    this.UpdateEnvironmentMap ();
-                    this.callbacks.onEnvironmentMapChanged ();
-                }
-            });
-        });
+        // this.environmentMapPbrDiv = AddDiv (this.contentDiv, 'ov_sidebar_parameter');
+        // this.environmentMapPbrInput = AddDiv (this.environmentMapPbrDiv, 'ov_sidebar_image_picker');
+        // AddDiv (this.environmentMapPbrDiv, null, Loc ('Environment'));
+        // this.environmentMapPbrInput.addEventListener ('click', () => {
+        //     this.environmentMapPopup = new EnvironmentMapPopup ();
+        //     this.environmentMapPopup.ShowPopup (this.environmentMapPbrInput, ShadingType.Physical, this.settings, {
+        //         getProjectionMode : () => {
+        //             return this.callbacks.getProjectionMode ();
+        //         },
+        //         onEnvironmentMapChanged : () => {
+        //             this.UpdateEnvironmentMap ();
+        //             this.callbacks.onEnvironmentMapChanged ();
+        //         }
+        //     });
+        // });
 
-        this.UpdateEnvironmentMap ();
+        // this.UpdateEnvironmentMap ();
 
-        let edgeParameterDiv = AddDiv (this.contentDiv, 'ov_sidebar_parameter');
-        this.edgeDisplayToggle = AddToggle (edgeParameterDiv, 'ov_sidebar_parameter_toggle');
-        AddDiv (edgeParameterDiv, 'ov_sidebar_parameter_text', Loc ('Show Edges'));
+        // let edgeParameterDiv = AddDiv (this.contentDiv, 'ov_sidebar_parameter');
+        // this.edgeDisplayToggle = AddToggle (edgeParameterDiv, 'ov_sidebar_parameter_toggle');
+        // AddDiv (edgeParameterDiv, 'ov_sidebar_parameter_text', Loc ('Show Edges'));
 
-        this.edgeSettingsDiv = AddDiv (this.contentDiv, 'ov_sidebar_settings_padded');
-        this.edgeDisplayToggle.OnChange (() => {
-            ShowDomElement (this.edgeSettingsDiv, this.edgeDisplayToggle.GetStatus ());
-            this.settings.edgeSettings.showEdges = this.edgeDisplayToggle.GetStatus ();
-            this.callbacks.onShowEdgesChange ();
-        });
+        // this.edgeSettingsDiv = AddDiv (this.contentDiv, 'ov_sidebar_settings_padded');
+        // this.edgeDisplayToggle.OnChange (() => {
+        //     ShowDomElement (this.edgeSettingsDiv, this.edgeDisplayToggle.GetStatus ());
+        //     this.settings.edgeSettings.showEdges = this.edgeDisplayToggle.GetStatus ();
+        //     this.callbacks.onShowEdgesChange ();
+        // });
 
-        let edgeColorRow = AddDiv (this.edgeSettingsDiv, 'ov_sidebar_settings_row');
-        let predefinedEdgeColors = ['#ffffff', '#e3e3e3', '#c9c9c9', '#898989', '#5f5f5f', '#494949', '#383838', '#0f0f0f'];
+        // let edgeColorRow = AddDiv (this.edgeSettingsDiv, 'ov_sidebar_settings_row');
+        // let predefinedEdgeColors = ['#ffffff', '#e3e3e3', '#c9c9c9', '#898989', '#5f5f5f', '#494949', '#383838', '#0f0f0f'];
 
-        let edgeColorInput = AddDiv (edgeColorRow, 'ov_color_picker');
-        let defaultEdgeColor = '#' + RGBColorToHexString (this.settings.edgeSettings.edgeColor);
-        this.edgeColorPicker = AddColorPicker (edgeColorInput, false, defaultEdgeColor, predefinedEdgeColors, (r, g, b, a) => {
-            this.settings.edgeSettings.edgeColor = new RGBColor (r, g, b);
-            this.callbacks.onEdgeColorChange ();
-        });
-        AddDiv (edgeColorRow, null, Loc ('Edge Color'));
+        // let edgeColorInput = AddDiv (edgeColorRow, 'ov_color_picker');
+        // let defaultEdgeColor = '#' + RGBColorToHexString (this.settings.edgeSettings.edgeColor);
+        // this.edgeColorPicker = AddColorPicker (edgeColorInput, false, defaultEdgeColor, predefinedEdgeColors, (r, g, b, a) => {
+        //     this.settings.edgeSettings.edgeColor = new RGBColor (r, g, b);
+        //     this.callbacks.onEdgeColorChange ();
+        // });
+        // AddDiv (edgeColorRow, null, Loc ('Edge Color'));
 
-        let thresholdRow = AddDiv (this.edgeSettingsDiv, 'ov_sidebar_settings_row large');
-        this.thresholdSlider = AddRangeSlider (thresholdRow, 0, 90);
-        this.thresholdSlider.setAttribute ('title', Loc ('Edge Angle Threshold'));
-        this.thresholdSliderValue = AddDomElement (thresholdRow, 'span', 'ov_slider_label');
-        this.thresholdSlider.addEventListener ('input', () => {
-            this.thresholdSliderValue.innerHTML = this.thresholdSlider.value;
-        });
-        this. thresholdSlider.addEventListener ('change', () => {
-            this.settings.edgeSettings.edgeThreshold = this.thresholdSlider.value;
-            this.callbacks.onEdgeThresholdChange ();
-        });
-        this.thresholdSlider.value = this.settings.edgeSettings.edgeThreshold;
-        this.thresholdSliderValue.innerHTML = this.settings.edgeSettings.edgeThreshold;
+        // let thresholdRow = AddDiv (this.edgeSettingsDiv, 'ov_sidebar_settings_row large');
+        // this.thresholdSlider = AddRangeSlider (thresholdRow, 0, 90);
+        // this.thresholdSlider.setAttribute ('title', Loc ('Edge Angle Threshold'));
+        // this.thresholdSliderValue = AddDomElement (thresholdRow, 'span', 'ov_slider_label');
+        // this.thresholdSlider.addEventListener ('input', () => {
+        //     this.thresholdSliderValue.innerHTML = this.thresholdSlider.value;
+        // });
+        // this. thresholdSlider.addEventListener ('change', () => {
+        //     this.settings.edgeSettings.edgeThreshold = this.thresholdSlider.value;
+        //     this.callbacks.onEdgeThresholdChange ();
+        // });
+        // this.thresholdSlider.value = this.settings.edgeSettings.edgeThreshold;
+        // this.thresholdSliderValue.innerHTML = this.settings.edgeSettings.edgeThreshold;
 
-        this.edgeDisplayToggle.SetStatus (this.settings.edgeSettings.showEdges);
-        ShowDomElement (this.edgeSettingsDiv, this.settings.edgeSettings.showEdges);
+        // this.edgeDisplayToggle.SetStatus (this.settings.edgeSettings.showEdges);
+        // ShowDomElement (this.edgeSettingsDiv, this.settings.edgeSettings.showEdges);
     }
 
     UpdateEnvironmentMap ()
@@ -456,7 +459,8 @@ export class SidebarSettingsPanel extends SidebarPanel
 
         this.sectionsDiv = AddDiv (this.contentDiv, 'ov_sidebar_settings_sections ov_thin_scrollbar');
         this.modelDisplaySection = new SettingsModelDisplaySection (this.sectionsDiv, this.settings);
-        this.importParametersSection = new SettingsImportParametersSection (this.sectionsDiv, this.settings);
+        // import settings hidden for the dental use (default colors of faces and lines)
+        // this.importParametersSection = new SettingsImportParametersSection (this.sectionsDiv, this.settings);
 
         this.resetToDefaultsButton = AddDiv (this.contentDiv, 'ov_button ov_panel_button outline', Loc ('Reset to Default'));
         this.resetToDefaultsButton.addEventListener ('click', () => {
@@ -482,7 +486,8 @@ export class SidebarSettingsPanel extends SidebarPanel
     Clear ()
     {
         this.modelDisplaySection.Clear ();
-        this.importParametersSection.Clear ();
+        // import settings hidden for the dental use (default colors of faces and lines)
+        // this.importParametersSection.Clear ();
     }
 
     Init (callbacks)
@@ -512,26 +517,29 @@ export class SidebarSettingsPanel extends SidebarPanel
                 this.callbacks.onEdgeDisplayChanged ();
             }
         });
-        this.importParametersSection.Init ({
-            getDefaultMaterials : () => {
-                return this.callbacks.getDefaultMaterials ();
-            },
-            onDefaultColorChanged : () => {
-                this.callbacks.onDefaultColorChanged ();
-            }
-        });
+        // import settings hidden for the dental use (default colors of faces and lines)
+        // this.importParametersSection.Init ({
+        //     getDefaultMaterials : () => {
+        //         return this.callbacks.getDefaultMaterials ();
+        //     },
+        //     onDefaultColorChanged : () => {
+        //         this.callbacks.onDefaultColorChanged ();
+        //     }
+        // });
     }
 
     UpdateControlsStatus ()
     {
         this.modelDisplaySection.Update ();
-        this.importParametersSection.Update ();
+        // import settings hidden for the dental use (default colors of faces and lines)
+        // this.importParametersSection.Update ();
     }
 
     UpdateControlsVisibility ()
     {
         this.modelDisplaySection.UpdateVisibility ();
-        this.importParametersSection.UpdateVisibility ();
+        // import settings hidden for the dental use (default colors of faces and lines)
+        // this.importParametersSection.UpdateVisibility ();
         this.Resize ();
     }
 

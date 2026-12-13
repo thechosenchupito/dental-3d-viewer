@@ -52,8 +52,10 @@ export class Navigator
         this.materialsPanel = new NavigatorMaterialsPanel (this.panelSet.GetContentDiv ());
         this.meshesPanel = new NavigatorMeshesPanel (this.panelSet.GetContentDiv ());
 
-        this.panelSet.AddPanel (this.filesPanel);
-        this.panelSet.AddPanel (this.materialsPanel);
+        // hidden for the dental use: an STL scan has a single file and no materials (the panels are still filled, but
+        // without a menu button they are never shown)
+        // this.panelSet.AddPanel (this.filesPanel);
+        // this.panelSet.AddPanel (this.materialsPanel);
         this.panelSet.AddPanel (this.meshesPanel);
         this.panelSet.ShowPanel (this.meshesPanel);
     }
@@ -144,11 +146,12 @@ export class Navigator
     FillTree (importResult)
     {
         this.filesPanel.Fill (importResult);
-        if (importResult.missingFiles.length === 0) {
-            this.panelSet.SetPanelIcon (this.filesPanel, 'files');
-        } else {
-            this.panelSet.SetPanelIcon (this.filesPanel, 'missing_files');
-        }
+        // the files panel has no menu button (see the constructor)
+        // if (importResult.missingFiles.length === 0) {
+        //     this.panelSet.SetPanelIcon (this.filesPanel, 'files');
+        // } else {
+        //     this.panelSet.SetPanelIcon (this.filesPanel, 'missing_files');
+        // }
         this.materialsPanel.Fill (importResult);
         this.meshesPanel.Fill (importResult);
         this.OnSelectionChanged ();
@@ -214,9 +217,10 @@ export class Navigator
         function SetEntitySelection (navigator, selection, select)
         {
             if (selection.type === SelectionType.Material) {
-                if (select && navigator.panelSet.IsPanelsVisible ()) {
-                    navigator.panelSet.ShowPanel (navigator.materialsPanel);
-                }
+                // the materials panel has no menu button (see the constructor)
+                // if (select && navigator.panelSet.IsPanelsVisible ()) {
+                //     navigator.panelSet.ShowPanel (navigator.materialsPanel);
+                // }
                 navigator.materialsPanel.SelectMaterialItem (selection.materialIndex, select);
             } else if (selection.type === SelectionType.Mesh) {
                 if (select && navigator.panelSet.IsPanelsVisible ()) {

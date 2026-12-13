@@ -1,0 +1,54 @@
+{
+	"name": "dental-3d-viewer",
+	"productName": "Dental 3D Viewer",
+	"version": "0.19.0",
+	"description": "Desktop app of the dental 3D viewer",
+	"private": true,
+	"license": "MIT",
+	"author": "Dental 3D Viewer",
+	"main": "main.js",
+	"scripts": {
+		"start": "electron .",
+		"dist": "electron-builder",
+		"dist_win": "electron-builder --win",
+		"dist_linux": "electron-builder --linux",
+		"dist_mac": "electron-builder --mac"
+	},
+	"devDependencies": {
+		"electron": "^45.7.0",
+		"electron-builder": "^26.18.0"
+	},
+	"build": {
+		"appId": "app.dental3dviewer.desktop",
+		"productName": "Dental 3D Viewer",
+		"directories": {
+			"output": "dist"
+		},
+		"files": [
+			"main.js",
+			"app/**/*"
+		],
+		"win": {
+			"target": [
+				"nsis",
+				"portable"
+			]
+		},
+		"nsis": {
+			"oneClick": false,
+			"allowToChangeInstallationDirectory": true
+		},
+		"linux": {
+			"target": [
+				"AppImage"
+			],
+			"category": "Graphics"
+		},
+		"mac": {
+			"target": [
+				"dmg"
+			],
+			"category": "public.app-category.medical"
+		}
+	}
+}

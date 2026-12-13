@@ -661,6 +661,11 @@ export class CuspTool
         this.UpdateGridVisibility ();
     }
 
+    AreCuspsVisible ()
+    {
+        return this.showCusps;
+    }
+
     SetGridButton (button)
     {
         this.gridButton = button;

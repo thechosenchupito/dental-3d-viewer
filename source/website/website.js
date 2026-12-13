@@ -1,7 +1,7 @@
 import { GetFileExtension, TransformFileHostUrls } from '../engine/io/fileutils.js';
 import { InputFilesFromFileObjects, InputFilesFromUrls } from '../engine/import/importerfiles.js';
 import { ImportErrorCode, ImportSettings } from '../engine/import/importer.js';
-import { NavigationMode, ProjectionMode } from '../engine/viewer/camera.js';
+import { Camera, NavigationMode, ProjectionMode } from '../engine/viewer/camera.js';
 import { RGBColor } from '../engine/model/color.js';
 import { Viewer } from '../engine/viewer/viewer.js';
 import { AddDomElement, ShowDomElement, SetDomElementOuterHeight, CreateDomElement, GetDomElementOuterWidth } from '../engine/viewer/domutils.js';
@@ -14,11 +14,12 @@ import { Sidebar } from './sidebar.js';
 import { ThemeHandler } from './themehandler.js';
 import { ThreeModelLoaderUI } from './threemodelloaderui.js';
 import { Toolbar } from './toolbar.js';
-import { DownloadModel, ShowExportDialog } from './exportdialog.js';
-import { ShowSnapshotDialog } from './snapshotdialog.js';
+// used only by the hidden toolbar buttons
+// import { DownloadModel, ShowExportDialog } from './exportdialog.js';
+// import { ShowSnapshotDialog } from './snapshotdialog.js';
 import { AddSelect, AddSvgIconElement, GetFilesFromDataTransfer, InstallTooltip, IsSmallWidth } from './utils.js';
-import { ShowOpenUrlDialog } from './openurldialog.js';
-import { ShowSharingDialog } from './sharingdialog.js';
+// import { ShowOpenUrlDialog } from './openurldialog.js';
+// import { ShowSharingDialog } from './sharingdialog.js';
 import { GetDefaultMaterials, ReplaceDefaultMaterialsColor } from '../engine/model/modelutils.js';
 import { Direction } from '../engine/geometry/geometry.js';
 import { Coord3D, CrossVector3D, DotVector3D } from '../engine/geometry/coord3d.js';
@@ -31,6 +32,7 @@ import { ModelRotation } from './modelrotation.js';
 import { AnnotationTool } from './annotationtool.js';
 import { LoadingScreen } from './loadingscreen.js';
 import { ChangeLanguage, GetLanguageCode, Languages } from './language.js';
+import { SaveSession, TakeSession } from './session.js';
 import { ConvertModelToThreeObject, ModelToThreeConversionOutput, ModelToThreeConversionParams } from '../engine/threejs/threeconverter.js';
 import { CloseAllDialogs } from './dialog.js';
 import { CreateVerticalSplitter } from './splitter.js';
@@ -245,12 +247,23 @@ export class Website
         // changes when the model or its rotation changes, so a dental update still waiting for the base file can tell
         // that it is outdated
         this.dentalUpdateId = 0;
+        // model rotation and move (ModelRotation.GetState) when the arches were split and when the cusps and the grids
+        // were built, stored with the session so they can be built again the same way (see RestoreSession)
+        this.splitRotationState = null;
+        this.gridRotationState = null;
+        // session saved before the reload of a language change, restored when its model is loaded again
+        this.pendingSession = null;
     }
 
     Load ()
     {
         this.settings.LoadFromCookies ();
         this.cameraSettings.LoadFromCookies ();
+        // fixed for the dental use (their toolbar buttons are hidden): orthographic camera, so sizes do not change with
+        // the distance and the view can be compared with the grid, and fixed up vector, so the occlusal direction stays
+        // up. They are not saved, the cookies keep the choice made with the buttons.
+        this.cameraSettings.navigationMode = NavigationMode.FixedUpVector;
+        this.cameraSettings.projectionMode = ProjectionMode.Orthographic;
 
         this.SwitchTheme (this.settings.themeId, false);
         HandleEvent ('theme_on_load', this.settings.themeId === Theme.Light ? 'light' : 'dark');
@@ -281,8 +294,16 @@ export class Website
         this.layouter.Init ();
         this.SetUIState (WebsiteUIState.Intro);
 
-        this.hashHandler.SetEventListener (this.OnHashChange.bind (this));
-        this.OnHashChange ();
+        // after a language change the page reopens the model of the saved session, otherwise the one in the address
+        TakeSession ().then ((session) => {
+            this.hashHandler.SetEventListener (this.OnHashChange.bind (this));
+            if (session !== null && session.files.length > 0) {
+                this.pendingSession = session;
+                this.LoadModelFromFileList (session.files.map ((file) => new File ([file.content], file.name)));
+            } else {
+                this.OnHashChange ();
+            }
+        });
 
         window.addEventListener ('resize', () => {
 			this.layouter.Resize ();
@@ -369,10 +390,177 @@ export class Website
         this.archFront = null;
         this.RemoveArchBase ();
         this.sidebar.SetActiveCubeView (null);
+        this.splitRotationState = null;
+        this.gridRotationState = null;
+        // the model of a saved session gets back the state it had before the language change
+        let session = this.pendingSession;
+        this.pendingSession = null;
+        if (session !== null) {
+            this.loadingScreen.Run (Loc ('Restoring the session'), (done) => {
+                this.RestoreSession (session, done);
+            });
+            return;
+        }
         // the arch detection segments the teeth: it runs after the model is displayed, behind the loading screen
         this.loadingScreen.Run (Loc ('Recognizing the dental arch'), (done) => {
             this.SetArchView (importResult.model);
             done ();
+        });
+    }
+
+    // State of the work to restore after the reload of a language change: the files of the model, the model rotation
+    // and move, what was split and built, the mesh visibility and selection, the up vector and the camera. The
+    // measurement and the snapshot are not kept.
+    CreateSession ()
+    {
+        let ToPlain = (coord) => ({ x : coord.x, y : coord.y, z : coord.z });
+        let files = [];
+        for (let file of this.modelLoaderUI.GetImporter ().GetFileList ().GetFiles ()) {
+            // stored as it is (ArrayBuffer, or text): IndexedDB keeps a copy, and gives back a copy in memory that
+            // does not depend on the stored record
+            if (file.content !== null) {
+                files.push ({ name : file.name, content : file.content });
+            }
+        }
+        // meshes by their order in the model, which is the same when the model is loaded and split again
+        let hiddenMeshes = [];
+        let selectedMesh = null;
+        let selectedMeshId = this.navigator.GetSelectedMeshId ();
+        let meshIndex = 0;
+        this.model.EnumerateMeshInstances ((meshInstance) => {
+            let meshInstanceId = meshInstance.GetId ();
+            if (!this.navigator.IsMeshVisible (meshInstanceId)) {
+                hiddenMeshes.push (meshIndex);
+            }
+            if (selectedMeshId !== null && meshInstanceId.IsEqual (selectedMeshId)) {
+                selectedMesh = meshIndex;
+            }
+            meshIndex += 1;
+        });
+        // with the grid on but nothing built, the grid is tried again in the current position
+        let gridRotation = null;
+        if (this.cuspTool.IsGridActive ()) {
+            gridRotation = (this.cuspTool.HasObjects () && this.gridRotationState !== null) ? this.gridRotationState : this.modelRotation.GetState ();
+        }
+        let camera = this.viewer.GetCamera ();
+        return {
+            files : files,
+            rotation : this.modelRotation.GetState (),
+            splitRotation : this.archesSplit ? this.splitRotationState : null,
+            gridRotation : gridRotation,
+            cuspsVisible : this.cuspTool.AreCuspsVisible (),
+            up : ToPlain (this.viewer.GetUpVectorDirection ()),
+            archFront : this.archFront !== null ? ToPlain (this.archFront) : null,
+            camera : { eye : ToPlain (camera.eye), center : ToPlain (camera.center), up : ToPlain (camera.up), fov : camera.fov },
+            hiddenMeshes : hiddenMeshes,
+            selectedMesh : selectedMesh,
+            cubeView : this.sidebar.GetActiveCubeView ()
+        };
+    }
+
+    // Brings the model just loaded back to the saved state, behind the loading screen (done hides it). The arches are
+    // split and the grids are built with the rotation and the move they had at that time, then the model goes to its
+    // last position and the cusp markers follow it, as they did before the reload: the grids stay where they were.
+    RestoreSession (session, done)
+    {
+        let ToCoord = (plain) => new Coord3D (plain.x, plain.y, plain.z);
+        let modelRotation = this.modelRotation;
+        // a new model loaded meanwhile has its own ModelRotation (the arch split keeps the same one)
+        let IsOutdated = () => this.modelRotation !== modelRotation;
+        let SetRotation = (state) => {
+            modelRotation.SetState (state);
+            this.viewer.UpdateMainObject ();
+        };
+
+        this.SetNearestUpVector (ToCoord (session.up));
+        this.archFront = (session.archFront !== null ? ToCoord (session.archFront) : null);
+
+        let RestoreView = () => {
+            if (IsOutdated ()) {
+                done ();
+                return;
+            }
+            SetRotation (session.rotation);
+            this.cuspTool.FollowModelTransformation (this.model);
+            if (this.cuspTool.IsGridActive ()) {
+                this.cuspTool.SetCuspsVisible (session.cuspsVisible);
+            }
+            let meshInstanceIds = [];
+            this.model.EnumerateMeshInstances ((meshInstance) => {
+                meshInstanceIds.push (meshInstance.GetId ());
+            });
+            for (let meshIndex of session.hiddenMeshes) {
+                if (meshIndex < meshInstanceIds.length && this.navigator.IsMeshVisible (meshInstanceIds[meshIndex])) {
+                    this.navigator.ToggleMeshVisibility (meshInstanceIds[meshIndex]);
+                }
+            }
+            if (session.selectedMesh !== null && session.selectedMesh < meshInstanceIds.length) {
+                this.navigator.SetSelection (new Selection (SelectionType.Mesh, meshInstanceIds[session.selectedMesh]));
+            }
+            let camera = session.camera;
+            this.viewer.SetCamera (new Camera (ToCoord (camera.eye), ToCoord (camera.center), ToCoord (camera.up), camera.fov));
+            this.sidebar.SetActiveCubeView (session.cubeView);
+            done ();
+        };
+
+        let RestoreGrid = () => {
+            if (IsOutdated () || session.gridRotation === null) {
+                RestoreView ();
+                return;
+            }
+            SetRotation (session.gridRotation);
+            this.loadingScreen.Run (Loc ('Detecting the cusps and aligning the grids'), (gridDone) => {
+                if (!IsOutdated ()) {
+                    this.cuspTool.SetGridActive (true, this.model, this.mainThreeObject);
+                    this.gridRotationState = session.gridRotation;
+                }
+                gridDone ();
+                RestoreView ();
+            });
+        };
+
+        if (session.splitRotation === null) {
+            RestoreGrid ();
+            return;
+        }
+        SetRotation (session.splitRotation);
+        this.loadingScreen.Run (Loc ('Splitting the arches'), (splitDone) => {
+            if (IsOutdated ()) {
+                splitDone ();
+                done ();
+                return;
+            }
+            this.SplitArches (() => {
+                splitDone ();
+                RestoreGrid ();
+            });
+        });
+    }
+
+    // Saves the session and reloads the page in the new language; when the session cannot be saved, it asks whether
+    // to change the language anyway, closing the model. onCancel runs when the language is not changed.
+    ChangeLanguageKeepingSession (code, onCancel)
+    {
+        if (this.model === null) {
+            ChangeLanguage (code);
+            return;
+        }
+        if (this.annotationTool.HasUnsavedAnnotations () && !window.confirm (Loc ('The snapshot notes are not saved and are lost when the language changes. Continue?'))) {
+            onCancel ();
+            return;
+        }
+        // on success the screen stays until the page is reloaded, so nothing changes after the session was saved
+        this.loadingScreen.Run (Loc ('Saving the session'), (done) => {
+            SaveSession (this.CreateSession ()).then (() => {
+                ChangeLanguage (code);
+            }).catch (() => {
+                done ();
+                if (window.confirm (Loc ('Changing the language reloads the page and closes the loaded model. Continue?'))) {
+                    ChangeLanguage (code);
+                } else {
+                    onCancel ();
+                }
+            });
         });
     }
 
@@ -387,19 +575,7 @@ export class Website
         if (arch === null) {
             return;
         }
-        // the viewer supports only X, Y and Z as up vector: take the nearest one, flipped if needed
-        let up = this.ModelToWorld (arch.up);
-        let components = [up.x, up.y, up.z];
-        let upIndex = 0;
-        for (let i = 1; i < 3; i++) {
-            if (Math.abs (components[i]) > Math.abs (components[upIndex])) {
-                upIndex = i;
-            }
-        }
-        this.viewer.SetUpVector ([Direction.X, Direction.Y, Direction.Z][upIndex], false);
-        if (components[upIndex] < 0.0) {
-            this.viewer.FlipUpVector ();
-        }
+        this.SetNearestUpVector (this.ModelToWorld (arch.up));
         this.archFront = this.ModelToWorld (arch.front);
         if (!arch.isUpper) {
             this.SetCubeView (CubeView.Top, false);
@@ -413,6 +589,23 @@ export class Website
         //     this.SetCubeView (CubeView.Bottom, false);
         // });
         this.SetCubeView (CubeView.Bottom, false);
+    }
+
+    // The viewer supports only X, Y and Z as up vector: sets the nearest one to the direction (world coordinates),
+    // flipped if needed.
+    SetNearestUpVector (up)
+    {
+        let components = [up.x, up.y, up.z];
+        let upIndex = 0;
+        for (let i = 1; i < 3; i++) {
+            if (Math.abs (components[i]) > Math.abs (components[upIndex])) {
+                upIndex = i;
+            }
+        }
+        this.viewer.SetUpVector ([Direction.X, Direction.Y, Direction.Z][upIndex], false);
+        if (components[upIndex] < 0.0) {
+            this.viewer.FlipUpVector ();
+        }
     }
 
     // Converts a direction of the model to world coordinates (the displayed object is rotated by the model loader).
@@ -566,6 +759,7 @@ export class Website
                 // keep the orientation of the old object, so the view does not jump
                 threeObject.quaternion.copy (rotation);
                 this.archesSplit = true;
+                this.splitRotationState = this.modelRotation.GetState ();
                 this.cuspTool.SetArchFilter (true);
                 this.model = splitModel;
                 // the navigator reads the model from the import result: a copy points it to the split model
@@ -687,6 +881,9 @@ export class Website
             this.loadingScreen.Run (Loc ('Detecting the cusps and aligning the grids'), (done) => {
                 if (this.model !== null) {
                     showObjects ();
+                    if (this.cuspTool.HasObjects ()) {
+                        this.gridRotationState = this.modelRotation.GetState ();
+                    }
                 }
                 done ();
             });
@@ -755,13 +952,14 @@ export class Website
                 });
             }
         } else {
-            items.push ({
-                name : Loc ('Hide mesh'),
-                icon : 'hidden',
-                onClick : () => {
-                    this.navigator.ToggleMeshVisibility (meshUserData.originalMeshInstance.id);
-                }
-            });
+            // hidden for the dental use: selecting an arch already shows only its grid and cusps
+            // items.push ({
+            //     name : Loc ('Hide mesh'),
+            //     icon : 'hidden',
+            //     onClick : () => {
+            //         this.navigator.ToggleMeshVisibility (meshUserData.originalMeshInstance.id);
+            //     }
+            // });
             items.push ({
                 name : Loc ('Fit mesh to window'),
                 icon : 'fit',
@@ -769,20 +967,21 @@ export class Website
                     this.navigator.FitMeshToWindow (meshUserData.originalMeshInstance.id);
                 }
             });
-            if (this.navigator.MeshItemCount () > 1) {
-                let isMeshIsolated = this.navigator.IsMeshIsolated (meshUserData.originalMeshInstance.id);
-                items.push ({
-                    name : isMeshIsolated ? Loc ('Remove isolation') : Loc ('Isolate mesh'),
-                    icon : isMeshIsolated ? 'deisolate' : 'isolate',
-                    onClick : () => {
-                        if (isMeshIsolated) {
-                            this.navigator.ShowAllMeshes (true);
-                        } else {
-                            this.navigator.IsolateMesh (meshUserData.originalMeshInstance.id);
-                        }
-                    }
-                });
-            }
+            // hidden for the dental use, like Hide mesh
+            // if (this.navigator.MeshItemCount () > 1) {
+            //     let isMeshIsolated = this.navigator.IsMeshIsolated (meshUserData.originalMeshInstance.id);
+            //     items.push ({
+            //         name : isMeshIsolated ? Loc ('Remove isolation') : Loc ('Isolate mesh'),
+            //         icon : isMeshIsolated ? 'deisolate' : 'isolate',
+            //         onClick : () => {
+            //             if (isMeshIsolated) {
+            //                 this.navigator.ShowAllMeshes (true);
+            //             } else {
+            //                 this.navigator.IsolateMesh (meshUserData.originalMeshInstance.id);
+            //             }
+            //         }
+            //     });
+            // }
         }
         ShowListPopup (items, {
             calculatePosition : (contentDiv) => {
@@ -969,6 +1168,7 @@ export class Website
             },
             onError : (importError) =>
             {
+                this.pendingSession = null;
                 this.SetUIState (WebsiteUIState.Intro);
                 let extensionStr = null;
                 if (importError.mainFile !== null) {
@@ -1115,57 +1315,60 @@ export class Website
             }
         }
 
-        let importer = this.modelLoaderUI.GetImporter ();
-        let navigationModeIndex = (this.cameraSettings.navigationMode === NavigationMode.FixedUpVector ? 0 : 1);
-        let projectionModeIndex = (this.cameraSettings.projectionMode === ProjectionMode.Perspective ? 0 : 1);
+        // used only by the hidden buttons below
+        // let importer = this.modelLoaderUI.GetImporter ();
+        // let navigationModeIndex = (this.cameraSettings.navigationMode === NavigationMode.FixedUpVector ? 0 : 1);
+        // let projectionModeIndex = (this.cameraSettings.projectionMode === ProjectionMode.Perspective ? 0 : 1);
 
         AddButton (this.toolbar, 'open', Loc ('Open from your device'), [], () => {
             this.OpenFileBrowserDialog ();
         });
-        AddButton (this.toolbar, 'open_url', Loc ('Open from url'), [], () => {
-            ShowOpenUrlDialog ((urls) => {
-                if (urls.length > 0) {
-                    this.hashHandler.SetModelFilesToHash (urls);
-                }
-            });
-        });
+        // hidden for the dental use: scans are opened from the device
+        // AddButton (this.toolbar, 'open_url', Loc ('Open from url'), [], () => {
+        //     ShowOpenUrlDialog ((urls) => {
+        //         if (urls.length > 0) {
+        //             this.hashHandler.SetModelFilesToHash (urls);
+        //         }
+        //     });
+        // });
         AddSeparator (this.toolbar, ['only_on_model']);
         AddButton (this.toolbar, 'fit', Loc ('Fit model to window'), ['only_on_model'], () => {
             this.FitModelToWindow (false);
         });
-        AddButton (this.toolbar, 'up_y', Loc ('Set Y axis as up vector'), ['only_on_model'], () => {
-            this.sidebar.SetActiveCubeView (null);
-            this.viewer.SetUpVector (Direction.Y, true);
-        });
-        AddButton (this.toolbar, 'up_z', Loc ('Set Z axis as up vector'), ['only_on_model'], () => {
-            this.sidebar.SetActiveCubeView (null);
-            this.viewer.SetUpVector (Direction.Z, true);
-        });
-        AddButton (this.toolbar, 'flip', Loc ('Flip up vector'), ['only_on_model'], () => {
-            this.sidebar.SetActiveCubeView (null);
-            this.viewer.FlipUpVector ();
-        });
-        AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
-        AddRadioButton (this.toolbar, ['fix_up_on', 'fix_up_off'], [Loc ('Fixed up vector'), Loc ('Free orbit')], navigationModeIndex, ['only_full_width', 'only_on_model'], (buttonIndex) => {
-            if (buttonIndex === 0) {
-                this.cameraSettings.navigationMode = NavigationMode.FixedUpVector;
-            } else if (buttonIndex === 1) {
-                this.cameraSettings.navigationMode = NavigationMode.FreeOrbit;
-            }
-            this.cameraSettings.SaveToCookies ();
-            this.viewer.SetNavigationMode (this.cameraSettings.navigationMode);
-        });
-        AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
-        AddRadioButton (this.toolbar, ['camera_perspective', 'camera_orthographic'], [Loc ('Perspective camera'), Loc ('Orthographic camera')], projectionModeIndex, ['only_full_width', 'only_on_model'], (buttonIndex) => {
-            if (buttonIndex === 0) {
-                this.cameraSettings.projectionMode = ProjectionMode.Perspective;
-            } else if (buttonIndex === 1) {
-                this.cameraSettings.projectionMode = ProjectionMode.Orthographic;
-            }
-            this.cameraSettings.SaveToCookies ();
-            this.viewer.SetProjectionMode (this.cameraSettings.projectionMode);
-            this.sidebar.UpdateControlsVisibility ();
-        });
+        // hidden for the dental use: SetArchView orients a single arch by itself, navigation and projection keep the saved settings
+        // AddButton (this.toolbar, 'up_y', Loc ('Set Y axis as up vector'), ['only_on_model'], () => {
+        //     this.sidebar.SetActiveCubeView (null);
+        //     this.viewer.SetUpVector (Direction.Y, true);
+        // });
+        // AddButton (this.toolbar, 'up_z', Loc ('Set Z axis as up vector'), ['only_on_model'], () => {
+        //     this.sidebar.SetActiveCubeView (null);
+        //     this.viewer.SetUpVector (Direction.Z, true);
+        // });
+        // AddButton (this.toolbar, 'flip', Loc ('Flip up vector'), ['only_on_model'], () => {
+        //     this.sidebar.SetActiveCubeView (null);
+        //     this.viewer.FlipUpVector ();
+        // });
+        // AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
+        // AddRadioButton (this.toolbar, ['fix_up_on', 'fix_up_off'], [Loc ('Fixed up vector'), Loc ('Free orbit')], navigationModeIndex, ['only_full_width', 'only_on_model'], (buttonIndex) => {
+        //     if (buttonIndex === 0) {
+        //         this.cameraSettings.navigationMode = NavigationMode.FixedUpVector;
+        //     } else if (buttonIndex === 1) {
+        //         this.cameraSettings.navigationMode = NavigationMode.FreeOrbit;
+        //     }
+        //     this.cameraSettings.SaveToCookies ();
+        //     this.viewer.SetNavigationMode (this.cameraSettings.navigationMode);
+        // });
+        // AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
+        // AddRadioButton (this.toolbar, ['camera_perspective', 'camera_orthographic'], [Loc ('Perspective camera'), Loc ('Orthographic camera')], projectionModeIndex, ['only_full_width', 'only_on_model'], (buttonIndex) => {
+        //     if (buttonIndex === 0) {
+        //         this.cameraSettings.projectionMode = ProjectionMode.Perspective;
+        //     } else if (buttonIndex === 1) {
+        //         this.cameraSettings.projectionMode = ProjectionMode.Orthographic;
+        //     }
+        //     this.cameraSettings.SaveToCookies ();
+        //     this.viewer.SetProjectionMode (this.cameraSettings.projectionMode);
+        //     this.sidebar.UpdateControlsVisibility ();
+        // });
         AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
         let measureToolButton = AddPushButton (this.toolbar, 'measure', Loc ('Measure'), ['only_full_width', 'only_on_model'], (isSelected) => {
             HandleEvent ('measure_tool_activated', isSelected ? 'on' : 'off');
@@ -1194,26 +1397,27 @@ export class Website
             this.annotationTool.SetActive (isSelected, true);
         });
         this.annotationTool.SetButton (annotationToolButton);
-        AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
-        AddButton (this.toolbar, 'download', Loc ('Download'), ['only_full_width', 'only_on_model'], () => {
-            HandleEvent ('model_downloaded', '');
-            let importer = this.modelLoaderUI.GetImporter ();
-            DownloadModel (importer);
-        });
-        AddButton (this.toolbar, 'export', Loc ('Export'), ['only_full_width', 'only_on_model'], () => {
-            ShowExportDialog (this.model, this.viewer, {
-                isMeshVisible : (meshInstanceId) => {
-                    return this.navigator.IsMeshVisible (meshInstanceId);
-                }
-            });
-        });
-        AddButton (this.toolbar, 'share', Loc ('Share'), ['only_full_width', 'only_on_model'], () => {
-            ShowSharingDialog (importer.GetFileList (), this.settings, this.viewer);
-        });
-        AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
-        AddButton (this.toolbar, 'snapshot', Loc ('Create snapshot'), ['only_full_width', 'only_on_model'], () => {
-            ShowSnapshotDialog (this.viewer);
-        });
+        // hidden for the dental use: download, export, share and the plain snapshot (the annotation snapshot saves the image)
+        // AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
+        // AddButton (this.toolbar, 'download', Loc ('Download'), ['only_full_width', 'only_on_model'], () => {
+        //     HandleEvent ('model_downloaded', '');
+        //     let importer = this.modelLoaderUI.GetImporter ();
+        //     DownloadModel (importer);
+        // });
+        // AddButton (this.toolbar, 'export', Loc ('Export'), ['only_full_width', 'only_on_model'], () => {
+        //     ShowExportDialog (this.model, this.viewer, {
+        //         isMeshVisible : (meshInstanceId) => {
+        //             return this.navigator.IsMeshVisible (meshInstanceId);
+        //         }
+        //     });
+        // });
+        // AddButton (this.toolbar, 'share', Loc ('Share'), ['only_full_width', 'only_on_model'], () => {
+        //     ShowSharingDialog (importer.GetFileList (), this.settings, this.viewer);
+        // });
+        // AddSeparator (this.toolbar, ['only_full_width', 'only_on_model']);
+        // AddButton (this.toolbar, 'snapshot', Loc ('Create snapshot'), ['only_full_width', 'only_on_model'], () => {
+        //     ShowSnapshotDialog (this.viewer);
+        // });
 
         EnumeratePlugins (PluginType.Toolbar, (plugin) => {
             plugin.registerButtons ({
@@ -1446,18 +1650,18 @@ export class Website
         this.sidebar.ShowPanels (showSidebar);
     }
 
-    // Language selector at the right of the header, always visible. The page is reloaded in the new language: a
-    // loaded model would be lost, so it asks first.
+    // Language selector at the right of the header, always visible. The page is reloaded in the new language, and a
+    // loaded model is saved first and opened again after the reload (see ChangeLanguageKeepingSession).
     InitLanguageSelect ()
     {
         let container = AddDomElement (this.parameters.headerButtonsDiv, 'div', 'ov_language_select');
         let currentIndex = Languages.findIndex ((language) => language.code === GetLanguageCode ());
+        let flag = AddDomElement (container, 'span', 'ov_language_flag');
+        flag.innerHTML = Languages[currentIndex].flag;
         let select = AddSelect (container, Languages.map ((language) => language.name), currentIndex, (index) => {
-            if (this.model !== null && !window.confirm (Loc ('Changing the language reloads the page and closes the loaded model. Continue?'))) {
+            this.ChangeLanguageKeepingSession (Languages[index].code, () => {
                 select.selectedIndex = currentIndex;
-                return;
-            }
-            ChangeLanguage (Languages[index].code);
+            });
         });
         select.setAttribute ('title', Loc ('Language'));
         select.setAttribute ('aria-label', Loc ('Language'));

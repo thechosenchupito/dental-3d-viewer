@@ -64,6 +64,12 @@ export class AnnotationTool
         return this.isActive;
     }
 
+    // True when the snapshot is open and has notes that were not saved as image.
+    HasUnsavedAnnotations ()
+    {
+        return this.isActive && !this.isSaved && this.annotations.length > 0;
+    }
+
     // Enters the mode with a snapshot of the current view, or leaves it. Leaving with unsaved annotations asks for a
     // confirmation when ask is true; returns false when the operator keeps the mode.
     SetActive (isActive, ask)

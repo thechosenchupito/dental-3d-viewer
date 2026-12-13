@@ -53,7 +53,14 @@
 		"build_engine_module": "npm run update_engine_exports && rollup --config tools/rollup.js && tsc --project tools/tsconfig.json",
 		"build_website_dev": "esbuild source/website/index.js --bundle --minify --global-name=OV --sourcemap --loader:.ttf=file --loader:.woff=file --loader:.svg=file --outfile=build/website_dev/o3dv.website.min.js",
 		"build_website": "esbuild source/website/index.js --bundle --minify --global-name=OV --loader:.ttf=file --loader:.woff=file --loader:.svg=file --outfile=build/website/o3dv.website.min.js",
-		"update_engine_exports": "run-python3 tools/update_engine_exports.py"
+		"update_engine_exports": "run-python3 tools/update_engine_exports.py",
+		"desktop_install": "npm --prefix desktop install",
+		"desktop_prepare": "npm run build_website && node desktop/prepare.mjs",
+		"desktop_start": "npm run desktop_prepare && npm --prefix desktop start",
+		"desktop_dist": "npm run desktop_prepare && npm --prefix desktop run dist",
+		"desktop_dist_win": "npm run desktop_prepare && npm --prefix desktop run dist_win",
+		"desktop_dist_linux": "npm run desktop_prepare && npm --prefix desktop run dist_linux",
+		"desktop_dist_mac": "npm run desktop_prepare && npm --prefix desktop run dist_mac"
 	},
 	"devDependencies": {
 		"@types/node": "^22.15.0",

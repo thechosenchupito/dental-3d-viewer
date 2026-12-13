@@ -9,6 +9,8 @@ export class Sidebar
     {
         this.mainDiv = mainDiv;
         this.panelSet = new PanelSet (mainDiv);
+        // the highlighted cube view, null when the camera does not look from a cube face
+        this.activeCubeView = null;
 
         this.detailsPanel = new SidebarDetailsPanel (this.panelSet.GetContentDiv ());
         this.settingsPanel = new SidebarSettingsPanel (this.panelSet.GetContentDiv (), settings);
@@ -115,8 +117,14 @@ export class Sidebar
         this.panelSet.Clear ();
     }
 
+    GetActiveCubeView ()
+    {
+        return this.activeCubeView;
+    }
+
     SetActiveCubeView (view)
     {
+        this.activeCubeView = view;
         this.detailsPanel.SetActiveCubeView (view);
     }
 
