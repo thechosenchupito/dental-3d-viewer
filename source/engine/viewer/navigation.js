@@ -251,6 +251,7 @@ export class Navigation
 		this.onMouseMove = null;
 		this.onContext = null;
 		this.onUserOrbit = null;
+		this.onAnimationChanged = null;
 
 		// the running camera animation (null when the camera is still): the user can not move the camera meanwhile
 		this.animation = null;
@@ -292,6 +293,12 @@ export class Navigation
 		this.onUserOrbit = onUserOrbit;
 	}
 
+	// called with true when a camera animation starts and with false when the camera is still again
+	SetAnimationHandler (onAnimationChanged)
+	{
+		this.onAnimationChanged = onAnimationChanged;
+	}
+
 	IsAnimating ()
 	{
 		return this.animation !== null;
@@ -305,6 +312,9 @@ export class Navigation
 		}
 		let onFinished = this.animation.onFinished;
 		this.animation = null;
+		if (this.onAnimationChanged !== null) {
+			this.onAnimationChanged (false);
+		}
 		if (onFinished) {
 			onFinished ();
 		}
@@ -375,6 +385,9 @@ export class Navigation
 			};
 			let animation = { onFinished : onFinished };
 			this.animation = animation;
+			if (this.onAnimationChanged !== null) {
+				this.onAnimationChanged (true);
+			}
 			requestAnimationFrame (() => {
 				Step (this, animation, steps, stepCount, 0);
 			});

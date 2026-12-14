@@ -84,7 +84,8 @@ div.ov_sidebar_content div.ov_button.outline.ov_model_rotation_button.selected
 	border: 1px solid var(--ov_button_color);
 }
 
-div.ov_sidebar_content div.ov_cube_view_button.disabled
+div.ov_sidebar_content div.ov_cube_view_button.disabled,
+div.ov_sidebar_content div.ov_model_rotation_button.disabled
 {
 	opacity: 0.5;
 	cursor: default;

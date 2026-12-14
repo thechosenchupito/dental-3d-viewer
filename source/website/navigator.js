@@ -62,7 +62,10 @@ export class Navigator
 
     IsPanelsVisible ()
     {
-        return this.panelSet.IsPanelsVisible ();
+        // hidden for the dental use: the container of the navigator is hidden (Website.UpdatePanelsVisibility), so the
+        // layout must not give it any width
+        // return this.panelSet.IsPanelsVisible ();
+        return false;
     }
 
     ShowPanels (show)

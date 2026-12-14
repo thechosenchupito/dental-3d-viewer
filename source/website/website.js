@@ -290,6 +290,11 @@ export class Website
         this.viewer.SetUserOrbitHandler (() => {
             this.sidebar.SetActiveCubeView (null);
         });
+        // while the view moves (cube views, fit to window, arch view) the cube view, rotation and move buttons are
+        // disabled: a rotation or a move is relative to the screen, which is changing
+        this.viewer.SetCameraAnimationHandler ((isAnimating) => {
+            this.sidebar.SetViewButtonsEnabled (!isAnimating);
+        });
 
         this.layouter.Init ();
         this.SetUIState (WebsiteUIState.Intro);
@@ -778,7 +783,8 @@ export class Website
     // Rotates the model data around an axis of the screen (see ModelRotation).
     RotateModel (direction, angle)
     {
-        if (this.modelRotation === null) {
+        // the buttons are disabled while the view moves, a rotation or a move is relative to the screen
+        if (this.modelRotation === null || this.viewer.IsCameraAnimating ()) {
             return;
         }
         this.modelRotation.Rotate (this.viewer.GetCamera (), direction, angle);
@@ -787,7 +793,8 @@ export class Website
 
     ResetModelRotation ()
     {
-        if (this.modelRotation === null) {
+        // the buttons are disabled while the view moves, a rotation or a move is relative to the screen
+        if (this.modelRotation === null || this.viewer.IsCameraAnimating ()) {
             return;
         }
         this.modelRotation.Reset ();
@@ -797,7 +804,8 @@ export class Website
     // Moves the model data along an axis of the screen (see ModelRotation).
     MoveModel (direction, distance)
     {
-        if (this.modelRotation === null) {
+        // the buttons are disabled while the view moves, a rotation or a move is relative to the screen
+        if (this.modelRotation === null || this.viewer.IsCameraAnimating ()) {
             return;
         }
         this.modelRotation.Move (this.viewer.GetCamera (), direction, distance);
@@ -806,7 +814,8 @@ export class Website
 
     ResetModelMove ()
     {
-        if (this.modelRotation === null) {
+        // the buttons are disabled while the view moves, a rotation or a move is relative to the screen
+        if (this.modelRotation === null || this.viewer.IsCameraAnimating ()) {
             return;
         }
         this.modelRotation.ResetMove ();
@@ -1080,10 +1089,7 @@ export class Website
         // the buttons stay disabled until the camera arrives; the chosen view stays highlighted until the user
         // rotates the camera
         this.sidebar.SetActiveCubeView (view);
-        this.sidebar.SetCubeViewsEnabled (false);
-        this.viewer.FitSphereToWindowFromDirection (boundingSphere, eyeDirection, up, animation, () => {
-            this.sidebar.SetCubeViewsEnabled (true);
-        });
+        this.viewer.FitSphereToWindowFromDirection (boundingSphere, eyeDirection, up, animation);
     }
 
     FitMeshToWindow (meshInstanceId)
@@ -1644,9 +1650,12 @@ export class Website
 
     UpdatePanelsVisibility ()
     {
-        let showNavigator = CookieGetBoolVal ('ov_show_navigator', true);
+        // hidden for the dental use: the mesh list on the left is not shown, an arch is selected by clicking it on the
+        // model (the navigator is still filled and keeps selection and visibility, see Navigator.IsPanelsVisible)
+        // let showNavigator = CookieGetBoolVal ('ov_show_navigator', true);
+        // this.navigator.ShowPanels (showNavigator);
+        ShowDomElement (this.parameters.leftContainerDiv, false);
         let showSidebar = CookieGetBoolVal ('ov_show_sidebar', true);
-        this.navigator.ShowPanels (showNavigator);
         this.sidebar.ShowPanels (showSidebar);
     }
 

@@ -128,9 +128,9 @@ export class Sidebar
         this.detailsPanel.SetActiveCubeView (view);
     }
 
-    SetCubeViewsEnabled (isEnabled)
+    SetViewButtonsEnabled (isEnabled)
     {
-        this.detailsPanel.SetCubeViewsEnabled (isEnabled);
+        this.detailsPanel.SetViewButtonsEnabled (isEnabled);
     }
 
     // the properties are not shown for the moment: the details panel contains the cube view, rotation and move buttons

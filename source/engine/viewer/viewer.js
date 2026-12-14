@@ -243,6 +243,12 @@ export class Viewer
         this.navigation.SetUserOrbitHandler (onUserOrbit);
     }
 
+    // called with true when a camera animation starts and with false when it ends
+    SetCameraAnimationHandler (onAnimationChanged)
+    {
+        this.navigation.SetAnimationHandler (onAnimationChanged);
+    }
+
     IsCameraAnimating ()
     {
         return this.navigation.IsAnimating ();

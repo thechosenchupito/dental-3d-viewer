@@ -6,18 +6,19 @@ import { DownloadUrlAsFile } from './utils.js';
 export const AnnotationToolType =
 {
     Pen : 'pen',
+    Line : 'line',
     Text : 'text'
 };
 
 // Colors offered for the pen and the text.
 const annotationColors = ['#e53935', '#1e88e5', '#43a047', '#000000', '#ffffff'];
-// pen line width and text size in CSS pixels, scaled with the snapshot resolution
+// pen and straight line width and text size in CSS pixels, scaled with the snapshot resolution
 const penWidth = 3;
 const textSize = 20;
 
 // Snapshot mode: the current view of the viewer is frozen into an image placed over the canvas, so the camera can no
-// longer move, and the operator annotates it with the pen (freehand drawing) or with text typed on the keyboard.
-// The annotations are kept as a list (strokes and texts in snapshot pixels), drawn again on every change. Every
+// longer move, and the operator annotates it with the pen (freehand drawing), with straight lines or with text typed on
+// the keyboard. The annotations are kept as a list (strokes, lines and texts in snapshot pixels), drawn again on every change. Every
 // change (a stroke, a text, clearing all) adds a state of the list to a history, so it can be undone and redone.
 // The annotated image can be saved as PNG. Closing the mode discards the snapshot.
 export class AnnotationTool
@@ -46,6 +47,7 @@ export class AnnotationTool
         this.color = annotationColors[0];
         this.toolButtons = new Map ();
         this.colorButtons = new Map ();
+        // the pen stroke or the straight line being drawn, changed while the pointer moves
         this.currentStroke = null;
         this.textInput = null;
         this.toolbar = null;
@@ -155,6 +157,9 @@ export class AnnotationTool
         };
         this.toolButtons.set (AnnotationToolType.Pen, AddToolbarButton (Loc ('Pen'), Loc ('Draw on the snapshot'), () => {
             this.SetToolType (AnnotationToolType.Pen);
+        }));
+        this.toolButtons.set (AnnotationToolType.Line, AddToolbarButton (Loc ('Line'), Loc ('Drag from the start to the end of the line, Shift for multiples of 45°'), () => {
+            this.SetToolType (AnnotationToolType.Line);
         }));
         this.toolButtons.set (AnnotationToolType.Text, AddToolbarButton (Loc ('Text'), Loc ('Click on the snapshot and type a note, Enter to confirm'), () => {
             this.SetToolType (AnnotationToolType.Text);
@@ -340,6 +345,18 @@ export class AnnotationTool
                 };
                 // the stroke is added to the history now and grows while the pointer moves
                 this.AddAnnotation (this.currentStroke);
+            } else if (this.toolType === AnnotationToolType.Line) {
+                this.CommitText ();
+                this.canvas.setPointerCapture (ev.pointerId);
+                // the line is added to the history at the first move, so a click without dragging leaves nothing
+                this.currentStroke = {
+                    type : AnnotationToolType.Line,
+                    color : this.color,
+                    width : penWidth * this.pixelRatio,
+                    start : point,
+                    end : point,
+                    isAdded : false
+                };
             } else if (this.toolType === AnnotationToolType.Text) {
                 this.CommitText ();
                 this.StartText (ev, point);
@@ -347,6 +364,10 @@ export class AnnotationTool
         });
         this.canvas.addEventListener ('pointermove', (ev) => {
             if (this.currentStroke === null) {
+                return;
+            }
+            if (this.currentStroke.type === AnnotationToolType.Line) {
+                this.UpdateLineEnd (this.currentStroke, this.GetCanvasPoint (ev), ev.shiftKey);
                 return;
             }
             // the coalesced events keep the line smooth when the pointer moves fast
@@ -361,6 +382,30 @@ export class AnnotationTool
         };
         this.canvas.addEventListener ('pointerup', EndStroke);
         this.canvas.addEventListener ('pointercancel', EndStroke);
+    }
+
+    // Moves the end of the line being drawn to the pointer; with Shift the line is turned to the nearest multiple of
+    // 45° (horizontal, vertical or diagonal), keeping its length.
+    UpdateLineEnd (line, point, snap)
+    {
+        let dx = point.x - line.start.x;
+        let dy = point.y - line.start.y;
+        if (snap) {
+            let length = Math.sqrt (dx * dx + dy * dy);
+            let angle = Math.round (Math.atan2 (dy, dx) / (Math.PI / 4.0)) * (Math.PI / 4.0);
+            dx = length * Math.cos (angle);
+            dy = length * Math.sin (angle);
+        }
+        line.end = { x : line.start.x + dx, y : line.start.y + dy };
+        if (!line.isAdded) {
+            if (dx === 0.0 && dy === 0.0) {
+                return;
+            }
+            line.isAdded = true;
+            this.AddAnnotation (line);
+        } else {
+            this.Redraw ();
+        }
     }
 
     // Opens a text field where the operator clicked; Enter or a click elsewhere confirms it, Escape cancels it.
@@ -463,6 +508,14 @@ export class AnnotationTool
                 for (let i = 1; i < points.length; i++) {
                     context.lineTo (points[i].x, points[i].y);
                 }
+                context.stroke ();
+            } else if (annotation.type === AnnotationToolType.Line) {
+                context.strokeStyle = annotation.color;
+                context.lineWidth = annotation.width;
+                context.lineCap = 'round';
+                context.beginPath ();
+                context.moveTo (annotation.start.x, annotation.start.y);
+                context.lineTo (annotation.end.x, annotation.end.y);
                 context.stroke ();
             } else if (annotation.type === AnnotationToolType.Text) {
                 context.font = annotation.size + 'px Quicksand, sans-serif';

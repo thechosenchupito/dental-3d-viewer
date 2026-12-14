@@ -237,17 +237,18 @@ export class MeasureTool
         } else if (this.markers.length === 1) {
             this.panel.innerHTML = Loc ('Select another point.');
         } else {
+            // the scan coordinates are taken as mm, the unit of the dental scanners (STL files store no unit)
             let calcResult = CalculateMarkerValues (this.markers[0], this.markers[1]);
 
             if (calcResult.pointsDistance !== null) {
-                AddValue (this.panel, 'measure_distance', 'Distance of points', calcResult.pointsDistance.toFixed (3));
+                AddValue (this.panel, 'measure_distance', Loc ('Distance of points'), calcResult.pointsDistance.toFixed (2) + ' mm');
             }
             if (calcResult.parallelFacesDistance !== null) {
-                AddValue (this.panel, 'measure_distance_parallel', 'Distance of parallel faces', calcResult.parallelFacesDistance.toFixed (3));
+                AddValue (this.panel, 'measure_distance_parallel', Loc ('Distance of parallel faces'), calcResult.parallelFacesDistance.toFixed (2) + ' mm');
             }
             if (calcResult.facesAngle !== null) {
                 let degreeValue = calcResult.facesAngle * RadDeg;
-                AddValue (this.panel, 'measure_angle', 'Angle of faces', degreeValue.toFixed (1) + '\xB0');
+                AddValue (this.panel, 'measure_angle', Loc ('Angle of faces'), degreeValue.toFixed (1) + '\xB0');
             }
         }
         this.Resize ();

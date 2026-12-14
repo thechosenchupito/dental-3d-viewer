@@ -115,7 +115,9 @@ export class SidebarDetailsPanel extends SidebarPanel
         super (parentDiv);
         // for the moment the panel shows only the cube view, rotation and move buttons instead of the properties
         this.cubeViewButtons = new Map ();
-        this.cubeViewsEnabled = true;
+        // rotation and move buttons (directions and reset), disabled together with the cube views
+        this.transformButtons = [];
+        this.viewButtonsEnabled = true;
         this.AddCubeViewButtons ();
         this.AddModelRotationButtons ();
         this.AddModelMoveButtons ();
@@ -146,7 +148,7 @@ export class SidebarDetailsPanel extends SidebarPanel
             button.style.gridRow = item.row.toString ();
             button.setAttribute ('title', Loc (item.name));
             button.addEventListener ('click', () => {
-                if (this.callbacks !== null && this.cubeViewsEnabled) {
+                if (this.callbacks !== null && this.viewButtonsEnabled) {
                     this.callbacks.onCubeViewSelected (item.view);
                 }
             });
@@ -216,19 +218,21 @@ export class SidebarDetailsPanel extends SidebarPanel
                 let button = AddDiv (grid, 'ov_button outline ov_model_rotation_button', item.text);
                 button.setAttribute ('title', Loc (item.title));
                 button.addEventListener ('click', () => {
-                    if (this.callbacks !== null) {
+                    if (this.callbacks !== null && this.viewButtonsEnabled) {
                         settings.onClick (item.direction, selectedStep);
                     }
                 });
+                this.transformButtons.push (button);
             }
         }
         let resetButton = AddDiv (grid, 'ov_button outline ov_model_rotation_button ov_model_rotation_reset', Loc (settings.resetText));
         resetButton.setAttribute ('title', Loc (settings.resetTitle));
         resetButton.addEventListener ('click', () => {
-            if (this.callbacks !== null) {
+            if (this.callbacks !== null && this.viewButtonsEnabled) {
                 settings.onReset ();
             }
         });
+        this.transformButtons.push (resetButton);
     }
 
     // Highlights the button of the current view (null when the camera does not look from a cube face).
@@ -239,11 +243,12 @@ export class SidebarDetailsPanel extends SidebarPanel
         }
     }
 
-    // The buttons are disabled while the camera moves to a view.
-    SetCubeViewsEnabled (isEnabled)
+    // The cube view, rotation and move buttons are disabled while the view moves (camera animation). The step buttons
+    // stay enabled: they do not move anything.
+    SetViewButtonsEnabled (isEnabled)
     {
-        this.cubeViewsEnabled = isEnabled;
-        for (let button of this.cubeViewButtons.values ()) {
+        this.viewButtonsEnabled = isEnabled;
+        for (let button of [...this.cubeViewButtons.values (), ...this.transformButtons]) {
             button.classList.toggle ('disabled', !isEnabled);
         }
     }
