@@ -26,6 +26,7 @@ import { Coord3D, CrossVector3D, DotVector3D } from '../engine/geometry/coord3d.
 import { CubeView } from './sidebardetailspanel.js';
 import { CookieGetBoolVal, CookieSetBoolVal } from './cookiehandler.js';
 import { MeasureTool } from './measuretool.js';
+import { HemiarchAxesTool } from './hemiarchaxestool.js';
 import { CuspTool, DetectArchOrientation, GetModelUpDirection, SplitModelIntoArches } from './cusptool.js';
 import { CreateArchBase, LoadDentalBase, upperBaseUrl } from './dentalbase.js';
 import { ModelRotation } from './modelrotation.js';
@@ -67,13 +68,15 @@ const WebsiteUIState =
 
 class WebsiteLayouter
 {
-    constructor (parameters, navigator, sidebar, viewer, measureTool, annotationTool)
+    constructor (parameters, navigator, sidebar, viewer, measureTool, cuspTool, hemiarchAxesTool, annotationTool)
     {
         this.parameters = parameters;
         this.navigator = navigator;
         this.sidebar = sidebar;
         this.viewer = viewer;
         this.measureTool = measureTool;
+        this.cuspTool = cuspTool;
+        this.hemiarchAxesTool = hemiarchAxesTool;
         this.annotationTool = annotationTool;
         this.limits = {
             minPanelWidth : 290,
@@ -204,6 +207,8 @@ class WebsiteLayouter
         this.viewer.Resize (contentWidth - safetyMargin, contentHeight);
 
         this.measureTool.Resize ();
+        this.cuspTool.Resize ();
+        this.hemiarchAxesTool.Resize ();
         this.annotationTool.Resize ();
     }
 }
@@ -218,6 +223,17 @@ export class Website
         this.viewer = new Viewer ();
         this.measureTool = new MeasureTool (this.viewer, this.settings);
         this.cuspTool = new CuspTool (this.viewer);
+        // lines drawn on the grid plane: they live in the grid group and go away with the grid
+        this.hemiarchAxesTool = new HemiarchAxesTool (this.viewer, this.cuspTool);
+        this.cuspTool.SetGridRemovedHandler (() => {
+            this.hemiarchAxesTool.OnGridRemoved ();
+        });
+        this.hemiarchAxesTool.SetCrossingsHandler ((crossings) => {
+            this.ShowPoints (crossings);
+        });
+        this.cuspTool.SetStateHandler (() => {
+            this.UpdateDetailsAvailability ();
+        });
         // snapshot mode: frozen view with pen and text notes
         this.annotationTool = new AnnotationTool (this.viewer);
         this.hashHandler = new HashHandler ();
@@ -230,7 +246,7 @@ export class Website
         this.themeHandler = new ThemeHandler ();
         this.highlightColor = new RGBColor (142, 201, 240);
         this.uiState = WebsiteUIState.Undefined;
-        this.layouter = new WebsiteLayouter (this.parameters, this.navigator, this.sidebar, this.viewer, this.measureTool, this.annotationTool);
+        this.layouter = new WebsiteLayouter (this.parameters, this.navigator, this.sidebar, this.viewer, this.measureTool, this.cuspTool, this.hemiarchAxesTool, this.annotationTool);
         this.model = null;
         // direction towards the incisors when the model is a single dental arch (world coordinates), used by the
         // cube views; null for other models
@@ -442,18 +458,26 @@ export class Website
             }
             meshIndex += 1;
         });
-        // with the grid on but nothing built, the grid is tried again in the current position
+        // the grid is built again from its points at the rotation it had; with the grid on but not built, the points
+        // are picked again
+        let gridPoints = null;
         let gridRotation = null;
-        if (this.cuspTool.IsGridActive ()) {
-            gridRotation = (this.cuspTool.HasObjects () && this.gridRotationState !== null) ? this.gridRotationState : this.modelRotation.GetState ();
+        if (this.cuspTool.HasGrid () && this.gridRotationState !== null) {
+            gridPoints = this.cuspTool.GetGridPoints ();
+            gridRotation = this.gridRotationState;
         }
         let camera = this.viewer.GetCamera ();
         return {
             files : files,
             rotation : this.modelRotation.GetState (),
             splitRotation : this.archesSplit ? this.splitRotationState : null,
+            gridActive : this.cuspTool.IsGridActive (),
+            gridPoints : gridPoints,
+            // lines on the grid plane, in the coordinates of the grid group
+            hemiarchPoints : gridPoints !== null ? this.hemiarchAxesTool.GetPoints () : null,
             gridRotation : gridRotation,
             cuspsVisible : this.cuspTool.AreCuspsVisible (),
+            gridBarsVisible : this.cuspTool.AreGridBarsVisible (),
             up : ToPlain (this.viewer.GetUpVectorDirection ()),
             archFront : this.archFront !== null ? ToPlain (this.archFront) : null,
             camera : { eye : ToPlain (camera.eye), center : ToPlain (camera.center), up : ToPlain (camera.up), fov : camera.fov },
@@ -464,8 +488,9 @@ export class Website
     }
 
     // Brings the model just loaded back to the saved state, behind the loading screen (done hides it). The arches are
-    // split and the grids are built with the rotation and the move they had at that time, then the model goes to its
-    // last position and the cusp markers follow it, as they did before the reload: the grids stay where they were.
+    // split and the grid is built from its points with the rotation and the move they had at that time, then the model
+    // goes to its last position and the point markers follow it, as they did before the reload: the grid stays where it
+    // was. A grid whose points were still being picked starts again from the first point.
     RestoreSession (session, done)
     {
         let ToCoord = (plain) => new Coord3D (plain.x, plain.y, plain.z);
@@ -489,6 +514,7 @@ export class Website
             this.cuspTool.FollowModelTransformation (this.model);
             if (this.cuspTool.IsGridActive ()) {
                 this.cuspTool.SetCuspsVisible (session.cuspsVisible);
+                this.cuspTool.SetGridBarsVisible (session.gridBarsVisible !== false);
             }
             let meshInstanceIds = [];
             this.model.EnumerateMeshInstances ((meshInstance) => {
@@ -499,8 +525,11 @@ export class Website
                     this.navigator.ToggleMeshVisibility (meshInstanceIds[meshIndex]);
                 }
             }
+            // the grid built again selects its arch: the saved selection replaces it
             if (session.selectedMesh !== null && session.selectedMesh < meshInstanceIds.length) {
                 this.navigator.SetSelection (new Selection (SelectionType.Mesh, meshInstanceIds[session.selectedMesh]));
+            } else {
+                this.navigator.SetSelection (null);
             }
             let camera = session.camera;
             this.viewer.SetCamera (new Camera (ToCoord (camera.eye), ToCoord (camera.center), ToCoord (camera.up), camera.fov));
@@ -509,19 +538,24 @@ export class Website
         };
 
         let RestoreGrid = () => {
-            if (IsOutdated () || session.gridRotation === null) {
+            let gridPoints = session.gridPoints || null;
+            if (IsOutdated () || (!session.gridActive && gridPoints === null)) {
                 RestoreView ();
                 return;
             }
-            SetRotation (session.gridRotation);
-            this.loadingScreen.Run (Loc ('Detecting the cusps and aligning the grids'), (gridDone) => {
-                if (!IsOutdated ()) {
-                    this.cuspTool.SetGridActive (true, this.model, this.mainThreeObject);
-                    this.gridRotationState = session.gridRotation;
-                }
-                gridDone ();
-                RestoreView ();
-            });
+            // building the grid from its points is immediate; a grid turned off is built and hidden, so turning it
+            // on shows it as it was
+            if (gridPoints !== null) {
+                SetRotation (session.gridRotation);
+            }
+            this.cuspTool.SetGridActive (true, this.model, this.mainThreeObject, gridPoints);
+            if (session.hemiarchPoints) {
+                this.hemiarchAxesTool.Restore (session.hemiarchPoints);
+            }
+            if (!session.gridActive) {
+                this.cuspTool.SetGridActive (false, this.model, this.mainThreeObject);
+            }
+            RestoreView ();
         };
 
         if (session.splitRotation === null) {
@@ -822,7 +856,7 @@ export class Website
         this.OnModelTransformed ();
     }
 
-    // After a rotation or a move only the model moves: the reference grids stay where they are and the cusp markers
+    // After a rotation or a move only the model moves: the reference grid stays where it is and the point markers
     // follow the teeth, without computing anything again, so it is immediate. The camera, the up vector and the front of the cube views
     // do not move either. The measurement and the base, which belong to the old orientation, are removed. When the
     // grid is on but nothing was built (e.g. the split failed in the old orientation), the arches are split and the
@@ -853,9 +887,9 @@ export class Website
         this.dentalUpdateId += 1;
     }
 
-    // Runs after a rotation only when the grid is on but nothing was built: recognizes the arch of the rotated model
-    // again (the cube views follow its new front, an upper arch would get its base and its cut again, disabled for
-    // now), splits the arches and builds the cusps and the grids.
+    // Runs after a rotation only when the grid is on but the tool shows nothing for the model: recognizes the arch of
+    // the rotated model again (the cube views follow its new front, an upper arch would get its base and its cut again,
+    // disabled for now), splits the arches and starts the picking of the grid points.
     UpdateDentalObjects ()
     {
         this.loadingScreen.Run (Loc ('Recognizing the dental arch'), (done) => {
@@ -882,20 +916,14 @@ export class Website
         });
     }
 
-    // Splits the arches (once) and then runs showObjects, which builds the cusps and the grids. Both steps segment
-    // the teeth and block the page for a while, so each one runs behind the loading screen with its own text.
+    // Splits the arches (once, it segments the teeth and blocks the page for a while, so it runs behind the loading
+    // screen) and then runs showObjects, which starts the picking of the grid points.
     RunGridSteps (showObjects)
     {
         let ShowObjects = () => {
-            this.loadingScreen.Run (Loc ('Detecting the cusps and aligning the grids'), (done) => {
-                if (this.model !== null) {
-                    showObjects ();
-                    if (this.cuspTool.HasObjects ()) {
-                        this.gridRotationState = this.modelRotation.GetState ();
-                    }
-                }
-                done ();
-            });
+            if (this.model !== null) {
+                showObjects ();
+            }
         };
         if (this.archesSplit) {
             ShowObjects ();
@@ -913,6 +941,68 @@ export class Website
         });
     }
 
+    // The Details panel (cube views, rotation, move, hemiarch axes) is available only with a model and its reference
+    // grid built and shown; the picking of the hemiarch axes stops when the grid is hidden.
+    UpdateDetailsAvailability ()
+    {
+        let isAvailable = this.model !== null && this.cuspTool.IsGridActive () && this.cuspTool.HasGrid ();
+        this.sidebar.SetDetailsAvailable (isAvailable);
+        if (!isAvailable && this.hemiarchAxesTool.IsPicking ()) {
+            this.hemiarchAxesTool.Clear ();
+        }
+    }
+
+    // Selects the arch mesh with the given name, so its grid is shown (only once the model is split into arches).
+    SelectArchMesh (archName)
+    {
+        if (!this.archesSplit || archName === null) {
+            return;
+        }
+        this.model.EnumerateMeshInstances ((meshInstance) => {
+            if (meshInstance.GetMesh ().GetName () === archName) {
+                this.navigator.SetSelection (new Selection (SelectionType.Mesh, meshInstance.GetId ()));
+            }
+        });
+    }
+
+    // Starts the picking of the hemiarch axes and of the midline on the plane of the grid, which must be built. Its
+    // arch is selected, so the grid is visible.
+    StartHemiarchAxes ()
+    {
+        if (this.model === null) {
+            return;
+        }
+        if (!this.cuspTool.IsGridActive () || !this.cuspTool.HasGrid ()) {
+            window.alert (Loc ('Place the reference grid first: the axes are drawn on its plane.'));
+            return;
+        }
+        this.measureTool.SetActive (false);
+        this.SelectArchMesh (this.cuspTool.GetGridArch ());
+        this.hemiarchAxesTool.Start ();
+    }
+
+    // Zooms out, keeping the view direction, until the model and the given points (world coordinates, e.g. the
+    // crossings of the hemiarch axes) are all in the view; nothing moves when they are already visible.
+    ShowPoints (points)
+    {
+        let boundingSphere = this.GetModelBoundingSphere ();
+        if (boundingSphere === null || points.length === 0) {
+            return;
+        }
+        let camera = this.viewer.GetCamera ();
+        let center = new THREE.Vector3 (camera.center.x, camera.center.y, camera.center.z);
+        let isVisible = points.every ((point) => this.viewer.IsPointInView (point));
+        if (isVisible) {
+            return;
+        }
+        // the sphere around the view center that holds the model and the points: only the zoom changes
+        let radius = boundingSphere.center.distanceTo (center) + boundingSphere.radius;
+        for (let point of points) {
+            radius = Math.max (radius, point.distanceTo (center));
+        }
+        this.viewer.FitSphereToWindow (new THREE.Sphere (center, radius * 1.05), true);
+    }
+
     OnModelClicked (button, mouseCoordinates)
     {
         if (button !== 1) {
@@ -921,6 +1011,22 @@ export class Website
 
         if (this.measureTool.IsActive ()) {
             this.measureTool.Click (mouseCoordinates);
+            return;
+        }
+
+        // the hemiarch axes take the click projected on the grid plane, on the model or not
+        if (this.hemiarchAxesTool.IsPicking ()) {
+            this.hemiarchAxesTool.Click (mouseCoordinates);
+            return;
+        }
+
+        // while the grid waits for its points, a click on the model adds one, on the arch mesh under the mouse
+        if (this.cuspTool.IsPicking ()) {
+            let intersection = this.viewer.GetMeshIntersectionUnderMouse (IntersectionMode.MeshOnly, mouseCoordinates);
+            if (intersection !== null) {
+                let meshInstance = this.model.GetMeshInstance (intersection.object.userData.originalMeshInstance.id);
+                this.cuspTool.PickPoint (intersection, meshInstance.GetMesh ().GetName ());
+            }
             return;
         }
 
@@ -1379,25 +1485,43 @@ export class Website
         let measureToolButton = AddPushButton (this.toolbar, 'measure', Loc ('Measure'), ['only_full_width', 'only_on_model'], (isSelected) => {
             HandleEvent ('measure_tool_activated', isSelected ? 'on' : 'off');
             this.navigator.SetSelection (null);
+            // the clicks of the measure and of the grid points would collide: a grid without its points is turned off
+            if (isSelected && this.cuspTool.IsPicking ()) {
+                this.cuspTool.SetGridActive (false, this.model, this.mainThreeObject);
+            }
+            if (isSelected && this.hemiarchAxesTool.IsPicking ()) {
+                this.hemiarchAxesTool.Clear ();
+            }
             this.measureTool.SetActive (isSelected);
         });
         this.measureTool.SetButton (measureToolButton);
-        // the grid button first splits the arches (once), then detects the cusps and draws the grids
-        let gridToolButton = AddPushButton (this.toolbar, 'flat_list', Loc ('Detect cusps, split the arches and align the reference grids (uses the current up vector as occlusal direction)'), ['only_full_width', 'only_on_model'], (isSelected) => {
+        // the grid button first splits the arches (once), then the user picks the points that place the grid
+        let gridToolButton = AddPushButton (this.toolbar, 'flat_list', Loc ('Split the arches and place the reference grid on picked points (cusps 5/5 and 3/3, palatal suture)'), ['only_full_width', 'only_on_model'], (isSelected) => {
             if (!isSelected) {
                 this.cuspTool.SetGridActive (false, this.model, this.mainThreeObject);
                 return;
             }
+            this.measureTool.SetActive (false);
             this.RunGridSteps (() => {
                 this.cuspTool.SetGridActive (true, this.model, this.mainThreeObject);
             });
         });
         this.cuspTool.SetGridButton (gridToolButton);
+        // the grid is shown only with its arch selected: the arch of the points gets selected
+        this.cuspTool.SetGridBuiltHandler ((archName) => {
+            this.gridRotationState = this.modelRotation.GetState ();
+            this.SelectArchMesh (archName);
+        });
         // visible only while the grid is on (see CuspTool.Update)
-        let cuspsToggleButton = AddPushButton (this.toolbar, 'isolate', Loc ('Show/hide cusps'), ['only_full_width', 'only_on_model'], (isSelected) => {
+        let cuspsToggleButton = AddPushButton (this.toolbar, 'isolate', Loc ('Show/hide the picked points'), ['only_full_width', 'only_on_model'], (isSelected) => {
             this.cuspTool.SetCuspsVisible (isSelected);
         });
         this.cuspTool.SetCuspsButton (cuspsToggleButton);
+        // visible only while the grid is on: hides only the grid bars, points and lines on its plane stay
+        let gridToggleButton = AddPushButton (this.toolbar, 'visible', Loc ('Show/hide the grid'), ['only_full_width', 'only_on_model'], (isSelected) => {
+            this.cuspTool.SetGridBarsVisible (isSelected);
+        });
+        this.cuspTool.SetGridToggleButton (gridToggleButton);
         // freezes the aligned view into a snapshot to annotate with the pen and with text
         let annotationToolButton = AddPushButton (this.toolbar, 'snapshot', Loc ('Lock the view as a snapshot and annotate it (pen and text)'), ['only_full_width', 'only_on_model'], (isSelected) => {
             this.annotationTool.SetActive (isSelected, true);
@@ -1535,6 +1659,9 @@ export class Website
             },
             onModelMoveReset : () => {
                 this.ResetModelMove ();
+            },
+            onHemiarchAxes : () => {
+                this.StartHemiarchAxes ();
             },
             onResizeRequested : () => {
                 this.layouter.Resize ();

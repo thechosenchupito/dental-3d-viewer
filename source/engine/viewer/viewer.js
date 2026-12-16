@@ -575,6 +575,34 @@ export class Viewer
         return intersection;
     }
 
+    // Ray from the camera through the given mouse position (canvas coordinates), in world coordinates.
+    GetRayUnderMouse (mouseCoords)
+    {
+        let canvasSize = this.GetCanvasSize ();
+        let mousePos = new THREE.Vector2 ();
+        mousePos.x = (mouseCoords.x / canvasSize.width) * 2 - 1;
+        mousePos.y = -(mouseCoords.y / canvasSize.height) * 2 + 1;
+        let raycaster = new THREE.Raycaster ();
+        raycaster.setFromCamera (mousePos, this.camera);
+        return raycaster.ray.clone ();
+    }
+
+    // Position of the given point (world coordinates) on the canvas, in the coordinates of the mouse, as rendered in the
+    // last frame.
+    GetCanvasPosition (point)
+    {
+        let canvasSize = this.GetCanvasSize ();
+        let projected = new THREE.Vector3 (point.x, point.y, point.z).project (this.camera);
+        return new THREE.Vector2 ((projected.x + 1.0) / 2.0 * canvasSize.width, (1.0 - projected.y) / 2.0 * canvasSize.height);
+    }
+
+    // True when the given point (world coordinates) is inside the view of the last rendered frame, with a small margin.
+    IsPointInView (point)
+    {
+        let projected = new THREE.Vector3 (point.x, point.y, point.z).project (this.camera);
+        return Math.abs (projected.x) <= 0.95 && Math.abs (projected.y) <= 0.95;
+    }
+
     GetBoundingBox (needToProcess)
     {
         return this.mainModel.GetBoundingBox (needToProcess);

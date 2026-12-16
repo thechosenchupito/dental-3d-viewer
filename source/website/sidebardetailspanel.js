@@ -3,7 +3,7 @@ import { SubCoord3D } from '../engine/geometry/coord3d.js';
 import { GetBoundingBox, IsTwoManifold } from '../engine/model/modelutils.js';
 import { CalculateVolume, CalculateSurfaceArea } from '../engine/model/quantities.js';
 import { Property, PropertyToString, PropertyType } from '../engine/model/property.js';
-import { AddDiv, AddDomElement, ClearDomElement } from '../engine/viewer/domutils.js';
+import { AddDiv, AddDomElement, ClearDomElement, ShowDomElement } from '../engine/viewer/domutils.js';
 import { SidebarPanel } from './sidebarpanel.js';
 import { CreateInlineColorCircle } from './utils.js';
 import { GetFileName, IsUrl } from '../engine/io/fileutils.js';
@@ -118,9 +118,14 @@ export class SidebarDetailsPanel extends SidebarPanel
         // rotation and move buttons (directions and reset), disabled together with the cube views
         this.transformButtons = [];
         this.viewButtonsEnabled = true;
+        // the controls are available only with a model and its reference grid: until then a message replaces them
+        this.unavailableDiv = AddDiv (this.contentDiv, 'ov_details_unavailable', Loc ('Load a model and place the reference grid to use these controls.'));
+        this.controlsDiv = AddDiv (this.contentDiv, 'ov_details_controls');
+        this.SetAvailable (false);
         this.AddCubeViewButtons ();
         this.AddModelRotationButtons ();
         this.AddModelMoveButtons ();
+        this.AddHemiarchAxesButton ();
     }
 
     GetName ()
@@ -141,7 +146,7 @@ export class SidebarDetailsPanel extends SidebarPanel
 
     AddCubeViewButtons ()
     {
-        let grid = AddDiv (this.contentDiv, 'ov_cube_views');
+        let grid = AddDiv (this.controlsDiv, 'ov_cube_views');
         for (let item of cubeViewLayout) {
             let button = AddDiv (grid, 'ov_button outline ov_cube_view_button', Loc (item.name));
             button.style.gridColumn = item.column.toString ();
@@ -192,11 +197,24 @@ export class SidebarDetailsPanel extends SidebarPanel
         });
     }
 
+    // Button that starts the picking of the hemiarch axes and of the midline on the grid plane.
+    AddHemiarchAxesButton ()
+    {
+        let grid = AddDiv (this.controlsDiv, 'ov_model_rotation');
+        let button = AddDiv (grid, 'ov_button outline ov_model_rotation_button ov_model_rotation_reset', Loc ('Hemiarch axes'));
+        button.setAttribute ('title', Loc ('Draw the axes of the two hemiarches and the midline on the plane of the grid'));
+        button.addEventListener ('click', () => {
+            if (this.callbacks !== null) {
+                this.callbacks.onHemiarchAxes ();
+            }
+        });
+    }
+
     // A section of the panel with a title, a row of step buttons (one selected), rows of two direction buttons and a
     // reset button. They use the same four columns as the cube views.
     AddModelTransformButtons (settings)
     {
-        let grid = AddDiv (this.contentDiv, 'ov_model_rotation');
+        let grid = AddDiv (this.controlsDiv, 'ov_model_rotation');
         AddDiv (grid, 'ov_model_rotation_title', Loc (settings.title));
         let selectedStep = settings.defaultStep;
         let stepButtons = [];
@@ -233,6 +251,13 @@ export class SidebarDetailsPanel extends SidebarPanel
             }
         });
         this.transformButtons.push (resetButton);
+    }
+
+    // Shows the controls, or the message telling what they need.
+    SetAvailable (isAvailable)
+    {
+        ShowDomElement (this.unavailableDiv, !isAvailable);
+        ShowDomElement (this.controlsDiv, isAvailable);
     }
 
     // Highlights the button of the current view (null when the camera does not look from a cube face).

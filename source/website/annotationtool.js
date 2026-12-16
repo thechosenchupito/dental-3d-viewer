@@ -15,10 +15,12 @@ const annotationColors = ['#e53935', '#1e88e5', '#43a047', '#000000', '#ffffff']
 // pen and straight line width and text size in CSS pixels, scaled with the snapshot resolution
 const penWidth = 3;
 const textSize = 20;
+// distance in CSS pixels within which a new straight line starts from an end of an existing one
+const lineSnapDistance = 12;
 
 // Snapshot mode: the current view of the viewer is frozen into an image placed over the canvas, so the camera can no
-// longer move, and the operator annotates it with the pen (freehand drawing), with straight lines or with text typed on
-// the keyboard. The annotations are kept as a list (strokes, lines and texts in snapshot pixels), drawn again on every change. Every
+// longer move, and the operator annotates it with the pen (freehand drawing), with segmented lines (clicked point by
+// point, a double click ends them) or with text typed on the keyboard. The annotations are kept as a list (strokes, lines and texts in snapshot pixels), drawn again on every change. Every
 // change (a stroke, a text, clearing all) adds a state of the list to a history, so it can be undone and redone.
 // The annotated image can be saved as PNG. Closing the mode discards the snapshot.
 export class AnnotationTool
@@ -47,8 +49,13 @@ export class AnnotationTool
         this.color = annotationColors[0];
         this.toolButtons = new Map ();
         this.colorButtons = new Map ();
-        // the pen stroke or the straight line being drawn, changed while the pointer moves
+        // the pen stroke being drawn, changed while the pointer moves
         this.currentStroke = null;
+        // the segmented line being drawn (its points are the clicked ones) and the position of the pointer, where its
+        // next segment would end
+        this.currentLine = null;
+        this.linePreview = null;
+        this.onKeyDown = null;
         this.textInput = null;
         this.toolbar = null;
         // position of the toolbar dragged by the operator (CSS pixels from the top left corner of the overlay), kept
@@ -120,14 +127,25 @@ export class AnnotationTool
         this.snapshot.src = dataUrl;
         this.AddToolbar ();
         this.AddCanvasEvents ();
+        // Escape ends the line being drawn
+        this.onKeyDown = (ev) => {
+            if (ev.key === 'Escape' && this.currentLine !== null) {
+                this.EndLine ();
+            }
+        };
+        document.addEventListener ('keydown', this.onKeyDown);
         this.SetToolType (this.toolType);
         this.Resize ();
     }
 
     Close ()
     {
+        document.removeEventListener ('keydown', this.onKeyDown);
+        this.onKeyDown = null;
         this.textInput = null;
         this.currentStroke = null;
+        this.currentLine = null;
+        this.linePreview = null;
         this.overlay.remove ();
         this.overlay = null;
         this.toolbar = null;
@@ -158,7 +176,7 @@ export class AnnotationTool
         this.toolButtons.set (AnnotationToolType.Pen, AddToolbarButton (Loc ('Pen'), Loc ('Draw on the snapshot'), () => {
             this.SetToolType (AnnotationToolType.Pen);
         }));
-        this.toolButtons.set (AnnotationToolType.Line, AddToolbarButton (Loc ('Line'), Loc ('Drag from the start to the end of the line, Shift for multiples of 45°'), () => {
+        this.toolButtons.set (AnnotationToolType.Line, AddToolbarButton (Loc ('Line'), Loc ('Click the points of the line one after the other, double click (or Escape) to end it; near an end of another line the point snaps to it, Shift for multiples of 45°'), () => {
             this.SetToolType (AnnotationToolType.Line);
         }));
         this.toolButtons.set (AnnotationToolType.Text, AddToolbarButton (Loc ('Text'), Loc ('Click on the snapshot and type a note, Enter to confirm'), () => {
@@ -177,14 +195,17 @@ export class AnnotationTool
         this.SetColor (this.color);
         AddDiv (toolbar, 'ov_annotation_separator');
         this.undoButton = AddToolbarButton (Loc ('Undo'), Loc ('Undo the last change'), () => {
+            this.EndLine ();
             this.CommitText ();
             this.MoveInHistory (-1);
         });
         this.redoButton = AddToolbarButton (Loc ('Redo'), Loc ('Redo the undone change'), () => {
+            this.EndLine ();
             this.CommitText ();
             this.MoveInHistory (1);
         });
         this.clearButton = AddToolbarButton (Loc ('Clear'), Loc ('Remove all the annotations'), () => {
+            this.EndLine ();
             this.CancelText ();
             if (this.annotations.length > 0) {
                 this.SetAnnotations ([]);
@@ -295,6 +316,7 @@ export class AnnotationTool
 
     SetToolType (toolType)
     {
+        this.EndLine ();
         this.CommitText ();
         this.toolType = toolType;
         for (let [type, button] of this.toolButtons) {
@@ -306,6 +328,11 @@ export class AnnotationTool
     SetColor (color)
     {
         this.color = color;
+        // the line being drawn takes the new color
+        if (this.currentLine !== null) {
+            this.currentLine.color = color;
+            this.Redraw ();
+        }
         for (let [buttonColor, button] of this.colorButtons) {
             button.classList.toggle ('selected', buttonColor === color);
         }
@@ -346,28 +373,33 @@ export class AnnotationTool
                 // the stroke is added to the history now and grows while the pointer moves
                 this.AddAnnotation (this.currentStroke);
             } else if (this.toolType === AnnotationToolType.Line) {
+                // the points of the line are added on click, so a double click can end it
                 this.CommitText ();
-                this.canvas.setPointerCapture (ev.pointerId);
-                // the line is added to the history at the first move, so a click without dragging leaves nothing
-                this.currentStroke = {
-                    type : AnnotationToolType.Line,
-                    color : this.color,
-                    width : penWidth * this.pixelRatio,
-                    start : point,
-                    end : point,
-                    isAdded : false
-                };
             } else if (this.toolType === AnnotationToolType.Text) {
                 this.CommitText ();
                 this.StartText (ev, point);
             }
         });
-        this.canvas.addEventListener ('pointermove', (ev) => {
-            if (this.currentStroke === null) {
+        this.canvas.addEventListener ('click', (ev) => {
+            // the second click of a double click adds nothing: the double click ends the line at the first one
+            if (this.toolType !== AnnotationToolType.Line || ev.button !== 0 || ev.detail > 1) {
                 return;
             }
-            if (this.currentStroke.type === AnnotationToolType.Line) {
-                this.UpdateLineEnd (this.currentStroke, this.GetCanvasPoint (ev), ev.shiftKey);
+            this.AddLinePoint (this.GetLinePoint (this.GetCanvasPoint (ev), ev.shiftKey));
+        });
+        this.canvas.addEventListener ('dblclick', (ev) => {
+            if (this.toolType === AnnotationToolType.Line) {
+                ev.preventDefault ();
+                this.EndLine ();
+            }
+        });
+        this.canvas.addEventListener ('pointermove', (ev) => {
+            if (this.currentLine !== null) {
+                this.linePreview = this.GetLinePoint (this.GetCanvasPoint (ev), ev.shiftKey);
+                this.Redraw ();
+                return;
+            }
+            if (this.currentStroke === null) {
                 return;
             }
             // the coalesced events keep the line smooth when the pointer moves fast
@@ -384,28 +416,87 @@ export class AnnotationTool
         this.canvas.addEventListener ('pointercancel', EndStroke);
     }
 
-    // Moves the end of the line being drawn to the pointer; with Shift the line is turned to the nearest multiple of
-    // 45° (horizontal, vertical or diagonal), keeping its length.
-    UpdateLineEnd (line, point, snap)
+    // The end of an existing line (or the first point of the line being drawn) nearest to the point within the snap
+    // distance, or null.
+    GetNearestLineEnd (point)
     {
-        let dx = point.x - line.start.x;
-        let dy = point.y - line.start.y;
-        if (snap) {
+        let nearest = null;
+        let nearestDistance = lineSnapDistance * this.pixelRatio;
+        let ends = [];
+        for (let annotation of this.annotations) {
+            if (annotation.type === AnnotationToolType.Line && annotation !== this.currentLine) {
+                ends.push (annotation.points[0], annotation.points[annotation.points.length - 1]);
+            }
+        }
+        // the first point closes the line being drawn
+        if (this.currentLine !== null && this.currentLine.points.length > 1) {
+            ends.push (this.currentLine.points[0]);
+        }
+        for (let end of ends) {
+            let distance = Math.hypot (end.x - point.x, end.y - point.y);
+            if (distance <= nearestDistance) {
+                nearest = { x : end.x, y : end.y };
+                nearestDistance = distance;
+            }
+        }
+        return nearest;
+    }
+
+    // Where a point clicked at the given position goes: with Shift, the segment from the last point of the line is
+    // turned to the nearest multiple of 45° (horizontal, vertical or diagonal), keeping its length; otherwise near an
+    // end of a line the point snaps to it.
+    GetLinePoint (point, snapAngle)
+    {
+        if (snapAngle && this.currentLine !== null) {
+            let last = this.currentLine.points[this.currentLine.points.length - 1];
+            let dx = point.x - last.x;
+            let dy = point.y - last.y;
             let length = Math.sqrt (dx * dx + dy * dy);
             let angle = Math.round (Math.atan2 (dy, dx) / (Math.PI / 4.0)) * (Math.PI / 4.0);
-            dx = length * Math.cos (angle);
-            dy = length * Math.sin (angle);
+            return { x : last.x + length * Math.cos (angle), y : last.y + length * Math.sin (angle) };
         }
-        line.end = { x : line.start.x + dx, y : line.start.y + dy };
-        if (!line.isAdded) {
-            if (dx === 0.0 && dy === 0.0) {
-                return;
-            }
-            line.isAdded = true;
-            this.AddAnnotation (line);
+        let end = this.GetNearestLineEnd (point);
+        return end !== null ? end : point;
+    }
+
+    // Adds a clicked point to the line being drawn, or starts a new line. The line enters the history with its second
+    // point (a single click leaves nothing) and grows with the next ones.
+    AddLinePoint (point)
+    {
+        if (this.currentLine === null) {
+            this.currentLine = {
+                type : AnnotationToolType.Line,
+                color : this.color,
+                width : penWidth * this.pixelRatio,
+                points : [point]
+            };
+            this.linePreview = point;
+            this.Redraw ();
+            return;
+        }
+        let last = this.currentLine.points[this.currentLine.points.length - 1];
+        if (last.x === point.x && last.y === point.y) {
+            return;
+        }
+        this.currentLine.points.push (point);
+        this.linePreview = point;
+        if (this.currentLine.points.length === 2) {
+            this.AddAnnotation (this.currentLine);
         } else {
+            this.isSaved = false;
             this.Redraw ();
         }
+    }
+
+    // Ends the line being drawn: the points clicked stay, the segment following the pointer goes away.
+    EndLine ()
+    {
+        if (this.currentLine === null) {
+            return;
+        }
+        this.currentLine = null;
+        this.linePreview = null;
+        this.Redraw ();
     }
 
     // Opens a text field where the operator clicked; Enter or a click elsewhere confirms it, Escape cancels it.
@@ -510,13 +601,7 @@ export class AnnotationTool
                 }
                 context.stroke ();
             } else if (annotation.type === AnnotationToolType.Line) {
-                context.strokeStyle = annotation.color;
-                context.lineWidth = annotation.width;
-                context.lineCap = 'round';
-                context.beginPath ();
-                context.moveTo (annotation.start.x, annotation.start.y);
-                context.lineTo (annotation.end.x, annotation.end.y);
-                context.stroke ();
+                this.DrawLine (annotation, annotation === this.currentLine ? this.linePreview : null);
             } else if (annotation.type === AnnotationToolType.Text) {
                 context.font = annotation.size + 'px Quicksand, sans-serif';
                 context.textBaseline = 'middle';
@@ -529,10 +614,39 @@ export class AnnotationTool
                 context.fillText (annotation.text, annotation.point.x, annotation.point.y);
             }
         }
+        // a line with its first point only is not in the list yet
+        if (this.currentLine !== null && !this.annotations.includes (this.currentLine)) {
+            this.DrawLine (this.currentLine, this.linePreview);
+        }
+    }
+
+    // Draws a segmented line, plus the segment from its last point to the pointer while it is being drawn.
+    DrawLine (line, preview)
+    {
+        let context = this.context;
+        let points = (preview !== null ? [...line.points, preview] : line.points);
+        context.strokeStyle = line.color;
+        context.fillStyle = line.color;
+        context.lineWidth = line.width;
+        context.lineCap = 'round';
+        context.lineJoin = 'round';
+        if (points.length === 1) {
+            context.beginPath ();
+            context.arc (points[0].x, points[0].y, line.width / 2.0, 0.0, 2.0 * Math.PI);
+            context.fill ();
+            return;
+        }
+        context.beginPath ();
+        context.moveTo (points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) {
+            context.lineTo (points[i].x, points[i].y);
+        }
+        context.stroke ();
     }
 
     Save ()
     {
+        this.EndLine ();
         this.CommitText ();
         let date = new Date ();
         let Pad = (value) => value.toString ().padStart (2, '0');

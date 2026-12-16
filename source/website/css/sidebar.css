@@ -59,6 +59,13 @@ div.ov_sidebar_content
 	overflow: auto;
 }
 
+div.ov_sidebar_content div.ov_details_unavailable
+{
+	margin-top: 10px;
+	line-height: 1.4;
+	opacity: 0.7;
+}
+
 div.ov_sidebar_content div.ov_cube_views
 {
 	display: grid;

@@ -58,6 +58,9 @@ export class Sidebar
             },
             onModelMoveReset : () => {
                 this.callbacks.onModelMoveReset ();
+            },
+            onHemiarchAxes : () => {
+                this.callbacks.onHemiarchAxes ();
             }
         });
 
@@ -126,6 +129,12 @@ export class Sidebar
     {
         this.activeCubeView = view;
         this.detailsPanel.SetActiveCubeView (view);
+    }
+
+    // The details panel offers its controls only with a model and its reference grid.
+    SetDetailsAvailable (isAvailable)
+    {
+        this.detailsPanel.SetAvailable (isAvailable);
     }
 
     SetViewButtonsEnabled (isEnabled)

@@ -1,5 +1,4 @@
-﻿import { DetectCusps } from '../engine/model/cuspdetection.js';
-import { SegmentTeeth } from '../engine/model/toothsegmentation.js';
+﻿import { SegmentTeeth } from '../engine/model/toothsegmentation.js';
 import { GetBoundingBox } from '../engine/model/modelutils.js';
 import { GetWeldedMesh } from '../engine/model/weldedmesh.js';
 import { Model } from '../engine/model/model.js';
@@ -7,50 +6,12 @@ import { Mesh } from '../engine/model/mesh.js';
 import { Triangle } from '../engine/model/triangle.js';
 import { Coord3D, DotVector3D, CoordDistance3D } from '../engine/geometry/coord3d.js';
 
+import { AddDiv, ClearDomElement } from '../engine/viewer/domutils.js';
+import { FLoc, Loc } from '../engine/core/localization.js';
+
 import { dentalGridRects, dentalGridWidth, dentalGridHeight } from './dentalgrid.js';
 
 import * as THREE from 'three';
-
-const maxCuspCount = 6;
-
-// Principal axis of the tooth (power iteration on the covariance), oriented like the reference direction.
-// Falls back to the reference when the principal axis is far from it (e.g. wide molar crowns).
-function GetToothAxis (tooth, reference)
-{
-    let { vertices } = GetWeldedMesh (tooth);
-    if (vertices.length < 3) {
-        return reference;
-    }
-    let center = new Coord3D (0.0, 0.0, 0.0);
-    for (let v of vertices) {
-        center.x += v.x / vertices.length;
-        center.y += v.y / vertices.length;
-        center.z += v.z / vertices.length;
-    }
-    let cov = [0, 0, 0, 0, 0, 0];
-    for (let v of vertices) {
-        let x = v.x - center.x, y = v.y - center.y, z = v.z - center.z;
-        cov[0] += x * x; cov[1] += x * y; cov[2] += x * z;
-        cov[3] += y * y; cov[4] += y * z; cov[5] += z * z;
-    }
-    let axis = reference.Clone ();
-    for (let i = 0; i < 30; i++) {
-        let next = new Coord3D (
-            cov[0] * axis.x + cov[1] * axis.y + cov[2] * axis.z,
-            cov[1] * axis.x + cov[3] * axis.y + cov[4] * axis.z,
-            cov[2] * axis.x + cov[4] * axis.y + cov[5] * axis.z
-        );
-        if (next.Length () === 0.0) {
-            return reference;
-        }
-        axis = next.Normalize ();
-    }
-    let dot = DotVector3D (axis, reference);
-    if (Math.abs (dot) < Math.cos (Math.PI / 6.0)) {
-        return reference;
-    }
-    return dot < 0.0 ? new Coord3D (-axis.x, -axis.y, -axis.z) : axis;
-}
 
 // Gum, bone and base fragments are much bigger or smaller than the teeth: keep segments with a typical tooth size.
 function GetToothLikeSegments (segments)
@@ -73,69 +34,6 @@ function GetToothLikeSegments (segments)
         let near = centers.filter ((center, other) => other !== index && CoordDistance3D (center, centers[index]) <= 2.0 * median);
         return near.length >= 2;
     });
-}
-
-// The gum segment (the biggest one, not a tooth) may contain teeth fused with it. Its cusps are kept only when they
-// lie at the crown height reached by the cusps of the separated teeth, so palate and gum peaks are discarded.
-function GetGumCusps (segments, teeth, toothCusps, directions)
-{
-    // without reference teeth there is no crown height to compare with
-    if (teeth.length === 0 || toothCusps.length === 0) {
-        return [];
-    }
-    // size of a segment: diagonal of its bounding box
-    let diagonal = (segment) => {
-        let box = GetBoundingBox (segment);
-        return CoordDistance3D (box.GetMin (), box.GetMax ());
-    };
-    // the gum is the biggest segment that was not accepted as a tooth
-    let gum = null;
-    for (let segment of segments) {
-        if (!teeth.includes (segment) && (gum === null || diagonal (segment) > diagonal (gum))) {
-            gum = segment;
-        }
-    }
-    if (gum === null) {
-        return [];
-    }
-    // median tooth size: used as a length unit for the tolerances below
-    let sizes = teeth.map (diagonal).sort ((a, b) => a - b);
-    let median = sizes[Math.floor (sizes.length / 2)];
-    // tooth centers, used to assign each recovered cusp to an arch
-    let centers = teeth.map ((tooth) => {
-        let box = GetBoundingBox (tooth);
-        return new Coord3D ((box.GetMin ().x + box.GetMax ().x) / 2.0, (box.GetMin ().y + box.GetMax ().y) / 2.0, (box.GetMin ().z + box.GetMax ().z) / 2.0);
-    });
-    let result = [];
-    for (let direction of new Set (directions)) {
-        // highest cusp of the separated teeth of this arch along its occlusal direction
-        let tip = Math.max (...toothCusps.filter ((cusp) => cusp.direction === direction).map ((cusp) => DotVector3D (cusp.position, direction)));
-        let cusps = DetectCusps (gum, {
-            upDirection : direction,
-            minRelativeProminence : 0.03,
-            minRelativeDistance : 0.15,
-            minRelativeHeight : 0.5,
-            maxCount : maxCuspCount * 4
-        });
-        for (let cusp of cusps) {
-            // too low compared to the real teeth: palate or gum peak, not a cusp
-            if (DotVector3D (cusp.position, direction) < tip - 0.15 * median) {
-                continue;
-            }
-            // each cusp belongs to the arch of the nearest tooth
-            let nearest = 0;
-            for (let i = 1; i < centers.length; i++) {
-                if (CoordDistance3D (centers[i], cusp.position) < CoordDistance3D (centers[nearest], cusp.position)) {
-                    nearest = i;
-                }
-            }
-            // the gum holds both arches: keep only the cusps of the arch being processed
-            if (directions[nearest] === direction) {
-                result.push ({ position : cusp.position, direction : direction });
-            }
-        }
-    }
-    return result;
 }
 
 // With both arches visible the lower teeth chew upwards and the upper ones downwards: the arches are split at the
@@ -426,55 +324,124 @@ function GetArchAxes (normal, toothPoints, archPoints)
     return { sagittal, side, axisPoint };
 }
 
-// Places the grid on the occlusal plane of an arch: x across the arch, y towards the incisors, z along the
-// occlusal direction (towards the viewer looking at the chewing surfaces). The central axis of the grid lies on the
-// symmetry axis of archVertices (the whole arch mesh, palate included); the teeth give the size and the front side.
-function CreateArchGrid (teeth, occlusalDirection, archVertices)
+// The crowns are the part of the arch close to the plane of the picked cusps: from this depth towards the roots to a
+// quarter of it on the other side (incisal edges past the plane). Scan coordinates are taken as mm.
+const gridCrownDepth = 5.0;
+
+// Eigenvector of the covariance of the points with the largest eigenvalue, or the smallest one when smallest is true,
+// by power iteration from start (which also gives the result when the points do not define a direction).
+function GetPrincipalDirection (points, start, smallest)
 {
-    let normal = new THREE.Vector3 (occlusalDirection.x, occlusalDirection.y, occlusalDirection.z).normalize ();
-
-    let allVertices = [];
-    let toothTops = [];
-    for (let tooth of teeth) {
-        let { vertices } = GetWeldedMesh (tooth);
-        let top = -Infinity;
-        for (let vertex of vertices) {
-            let point = new THREE.Vector3 (vertex.x, vertex.y, vertex.z);
-            top = Math.max (top, point.dot (normal));
-            allVertices.push (point);
-        }
-        toothTops.push (top);
+    let center = new THREE.Vector3 ();
+    for (let point of points) {
+        center.addScaledVector (point, 1.0 / points.length);
     }
+    let cov = [0, 0, 0, 0, 0, 0];
+    for (let point of points) {
+        let x = point.x - center.x, y = point.y - center.y, z = point.z - center.z;
+        cov[0] += x * x; cov[1] += x * y; cov[2] += x * z;
+        cov[3] += y * y; cov[4] += y * z; cov[5] += z * z;
+    }
+    // trace * I - cov has the same eigenvectors with the order of the eigenvalues reversed
+    let trace = cov[0] + cov[3] + cov[5];
+    let direction = start.clone ().normalize ();
+    for (let i = 0; i < 100; i++) {
+        let next = new THREE.Vector3 (
+            cov[0] * direction.x + cov[1] * direction.y + cov[2] * direction.z,
+            cov[1] * direction.x + cov[3] * direction.y + cov[4] * direction.z,
+            cov[2] * direction.x + cov[4] * direction.y + cov[5] * direction.z
+        );
+        if (smallest) {
+            next = direction.clone ().multiplyScalar (trace).sub (next);
+        }
+        if (next.lengthSq () < 1.0e-24) {
+            break;
+        }
+        direction = next.normalize ();
+    }
+    return direction;
+}
 
-    let axes = GetArchAxes (normal, allVertices, archVertices.length > 0 ? archVertices : allVertices);
-    if (axes === null) {
+// Value at the given fraction (0 to 1) of the sorted values.
+function GetPercentile (values, fraction)
+{
+    let sorted = Array.from (values).sort ((a, b) => a - b);
+    return sorted[Math.floor (fraction * (sorted.length - 1))];
+}
+
+function GetMidpoint (a, b)
+{
+    return a.clone ().add (b).multiplyScalar (0.5);
+}
+
+// Places the grid on an arch from the points picked by the user: the two disto-palatal cusps of 5/5 and the two
+// cusps of 3/3 give the plane the grid rests on (least squares plane, the grid touches the highest cusp), the four
+// points on the palatal suture give the central line of the grid (their regression line on that plane), and the
+// incisors side is the one of 3/3. In the grid frame x is across the arch, y towards the incisors, z towards the
+// chewing surfaces. Size and front offset follow the reference picture, measured on the crowns (the arch vertices
+// near the plane). Returns null when the points do not define a plane and a direction.
+function CreateArchGrid (cusps5, cusps3, suture, archVertices)
+{
+    let center5 = GetMidpoint (cusps5[0], cusps5[1]);
+    let center3 = GetMidpoint (cusps3[0], cusps3[1]);
+    let front = center3.clone ().sub (center5);
+    let across = cusps5[1].clone ().sub (cusps5[0]);
+    let start = new THREE.Vector3 ().crossVectors (front, across);
+    if (front.lengthSq () === 0.0 || start.length () < 0.05 * front.length () * across.length ()) {
         return null;
     }
-    let { sagittal, side, axisPoint } = axes;
-
-    // extent of the arch in the grid reference frame (side = x, sagittal = y), x measured from the symmetry axis
-    let axisX = axisPoint.dot (side);
-    let halfWidth = 0.0, minY = Infinity, maxY = -Infinity;
-    for (let point of allVertices) {
-        halfWidth = Math.max (halfWidth, Math.abs (point.dot (side) - axisX));
-        minY = Math.min (minY, point.dot (sagittal));
-        maxY = Math.max (maxY, point.dot (sagittal));
+    let cusps = [...cusps5, ...cusps3];
+    let normal = GetPrincipalDirection (cusps, start, true);
+    // gum, palate and base are on the roots side of the cusps: the normal points the other way
+    let cuspHeight = cusps.reduce ((sum, cusp) => sum + cusp.dot (normal), 0.0) / cusps.length;
+    if (archVertices.length > 0 && GetPercentile (archVertices.map ((point) => point.dot (normal)), 0.5) > cuspHeight) {
+        normal.negate ();
     }
-    // a deep arch needs a bigger grid, so that its back still fits inside; the grid is centered on the axis, so
-    // its width covers the widest side
+    let depth = Math.max (...cusps.map ((cusp) => cusp.dot (normal)));
+
+    // the regression line of the suture points projected on the plane; without a direction of their own, the one
+    // from 5/5 to 3/3
+    let ToPlane = (point) => point.clone ().addScaledVector (normal, -point.dot (normal));
+    let sagittal = ToPlane (GetPrincipalDirection (suture.map (ToPlane), ToPlane (front), false)).normalize ();
+    if (sagittal.lengthSq () === 0.0) {
+        return null;
+    }
+    if (sagittal.dot (front) < 0.0) {
+        sagittal.negate ();
+    }
+    let side = new THREE.Vector3 ().crossVectors (sagittal, normal);
+    let axisX = suture.reduce ((sum, point) => sum + point.dot (side), 0.0) / suture.length;
+
+    // extent of the crowns in the grid frame, x measured from the central line; percentiles, so a few stray
+    // vertices do not matter
+    let crowns = archVertices.filter ((point) => {
+        let height = point.dot (normal) - depth;
+        return height > -gridCrownDepth && height < 0.25 * gridCrownDepth;
+    });
+    if (crowns.length < 10) {
+        crowns = archVertices.length > 0 ? archVertices : cusps;
+    }
+    let halfWidth = GetPercentile (crowns.map ((point) => Math.abs (point.dot (side) - axisX)), 0.995);
+    let along = crowns.map ((point) => point.dot (sagittal));
+    let minY = GetPercentile (along, 0.005);
+    let maxY = GetPercentile (along, 0.995);
+    // a deep arch needs a bigger grid, so that its back still fits inside; the grid is centered on the central
+    // line, so its width covers the widest side
     let scale = Math.max (
         2.0 * halfWidth / (gridArchWidthRatio * dentalGridWidth),
         (maxY - minY) / ((1.0 - gridFrontOffsetRatio - 0.03) * dentalGridHeight)
     );
+    if (!(scale > 0.0)) {
+        return null;
+    }
     // the grid is shifted so that the front of the arch lands at the offset of the reference picture
     let topY = maxY + gridFrontOffsetRatio * dentalGridHeight * scale;
     let centerY = topY - 0.5 * dentalGridHeight * scale;
-    // the grid lies at the median height of the tooth tops, i.e. on the chewing surfaces
-    let depth = Array.from (toothTops).sort ((a, b) => a - b)[Math.floor (toothTops.length / 2)];
+    // the bars are boxes centered on the origin: their lower face rests on the highest cusp
     let origin = new THREE.Vector3 ()
         .addScaledVector (side, axisX)
         .addScaledVector (sagittal, centerY)
-        .addScaledVector (normal, depth);
+        .addScaledVector (normal, depth + 0.5 * gridBarThickness * scale);
 
     let placement = new THREE.Matrix4 ().makeBasis (side, sagittal, normal);
     placement.scale (new THREE.Vector3 (scale, scale, scale));
@@ -497,24 +464,9 @@ function CreateArchGrid (teeth, occlusalDirection, archVertices)
     });
     grid.instanceMatrix.needsUpdate = true;
     grid.frustumCulled = false;
+    // the plane of the grid (through the middle of its bars), its axes and its width, for the tools that draw on it
+    grid.userData.frame = { origin, side, sagittal, normal, size : dentalGridWidth * scale };
     return grid;
-}
-
-// Finds the arch mesh of a split model that is the closest (along the up direction) to the given teeth.
-function GetNearestArchName (model, teeth, up)
-{
-    let height = (box) => DotVector3D (new Coord3D ((box.GetMin ().x + box.GetMax ().x) / 2.0, (box.GetMin ().y + box.GetMax ().y) / 2.0, (box.GetMin ().z + box.GetMax ().z) / 2.0), up);
-    let teethHeight = teeth.reduce ((sum, tooth) => sum + height (GetBoundingBox (tooth)), 0.0) / teeth.length;
-    let bestName = null;
-    let bestDistance = Infinity;
-    model.EnumerateMeshInstances ((meshInstance) => {
-        let distance = Math.abs (height (GetBoundingBox (meshInstance)) - teethHeight);
-        if (distance < bestDistance) {
-            bestDistance = distance;
-            bestName = meshInstance.GetMesh ().GetName ();
-        }
-    });
-    return bestName;
 }
 
 // Recognizes a model containing a single dental arch and returns its orientation in model coordinates: up is the
@@ -622,8 +574,22 @@ function GetArchVertices (model, archName)
     return vertices.length > 0 ? vertices : all;
 }
 
-// Draws the cusp markers and the reference grids of the arches, and keeps them in sync with the arch selection
-// and with the cusps toggle button.
+// The points the user picks to place the grid, in this order: the disto-palatal cusps of 5/5, the cusps of 3/3 and
+// four points on the palatal suture.
+const GridPointKind = {
+    Cusp5 : 'cusp5',
+    Cusp3 : 'cusp3',
+    Suture : 'suture'
+};
+const gridPointSteps = [
+    GridPointKind.Cusp5, GridPointKind.Cusp5,
+    GridPointKind.Cusp3, GridPointKind.Cusp3,
+    GridPointKind.Suture, GridPointKind.Suture, GridPointKind.Suture, GridPointKind.Suture
+];
+
+// Places the reference grid on an arch from points picked by the user (see CreateArchGrid): while the grid is on and
+// not built yet, the clicks on the model add the points, shown as markers (cusps red, suture blue) that the toggle
+// button hides. The grid is shown only while its arch is selected, once the model is split into arches.
 export class CuspTool
 {
     constructor (viewer)
@@ -632,28 +598,57 @@ export class CuspTool
         this.gridButton = null;
         this.cuspsButton = null;
         this.showCusps = true;
+        // the grid bars can be hidden on their own, keeping points and lines drawn on the grid plane
+        this.gridToggleButton = null;
+        this.showGridBars = true;
         this.archFilter = false;
         this.selectedArch = null;
-        this.gridObjects = [];
-        this.extraObject = null;
         this.showGrid = false;
         this.model = null;
         this.mainObject = null;
-        // model the markers were computed on, and its root node transformation at that time (see FollowModelTransformation)
+        this.extraObject = null;
+        // the group holds the markers and the grid of the arch, the marker group follows the model transformation
+        this.archGroup = null;
+        this.markerGroup = null;
+        this.gridObject = null;
+        // name of the arch mesh of the points (taken from the first one), and the points in the model coordinates
+        // of shownRootMatrix
+        this.arch = null;
+        this.points = [];
+        // the points of the built grid, in the model coordinates of that time (see GetGridPoints)
+        this.gridPoints = null;
+        // model the markers belong to, and its root node transformation at that time (see FollowModelTransformation)
         this.shownModel = null;
         this.shownRootMatrix = null;
-        // one group of cusp markers per arch, moved with the model when it rotates or moves
-        this.cuspGroups = [];
+        this.markerRadius = 1.0;
+        this.panel = null;
+        this.message = null;
+        this.onGridBuilt = null;
+        this.onGridRemoved = null;
+        this.onStateChanged = null;
     }
 
-    // The toggle is hidden until the grid is enabled.
+    // Called when the grid is turned on or off, built or removed.
+    SetStateHandler (handler)
+    {
+        this.onStateChanged = handler;
+    }
+
+    NotifyStateChanged ()
+    {
+        if (this.onStateChanged !== null) {
+            this.onStateChanged ();
+        }
+    }
+
+    // The toggle of the markers is hidden until the grid is enabled.
     SetCuspsButton (button)
     {
         this.cuspsButton = button;
         this.cuspsButton.Show (false);
     }
 
-    // Shows or hides only the red markers: the grids are not affected.
+    // Shows or hides only the markers of the picked points: the grid is not affected.
     SetCuspsVisible (isVisible)
     {
         this.showCusps = isVisible;
@@ -666,14 +661,85 @@ export class CuspTool
         return this.showCusps;
     }
 
+    // The toggle is hidden until the grid is enabled.
+    SetGridToggleButton (button)
+    {
+        this.gridToggleButton = button;
+        this.gridToggleButton.Show (false);
+    }
+
+    // Shows or hides only the black bars of the grid: points and lines drawn on its plane stay.
+    SetGridBarsVisible (isVisible)
+    {
+        this.showGridBars = isVisible;
+        this.gridToggleButton.SetSelected (isVisible);
+        this.UpdateGridVisibility ();
+    }
+
+    AreGridBarsVisible ()
+    {
+        return this.showGridBars;
+    }
+
     SetGridButton (button)
     {
         this.gridButton = button;
     }
 
+    // Called with the name of the arch mesh when a grid has been built from the picked points.
+    SetGridBuiltHandler (handler)
+    {
+        this.onGridBuilt = handler;
+    }
+
+    // Called when the markers and the grid are removed: the objects added to the grid group are gone with them.
+    SetGridRemovedHandler (handler)
+    {
+        this.onGridRemoved = handler;
+    }
+
+    // Group of the built grid (null without a grid): objects added to it stay fixed with the grid and are shown
+    // with it. Its coordinates are the model coordinates of the time the grid was built.
+    GetGridGroup ()
+    {
+        return this.gridObject !== null ? this.archGroup : null;
+    }
+
+    // Plane and axes of the built grid in the coordinates of the grid group: origin, side (across the arch),
+    // sagittal (towards the incisors), normal (towards the chewing surfaces) and size (width of the grid). Null without
+    // a grid.
+    GetGridFrame ()
+    {
+        return this.gridObject !== null ? this.gridObject.userData.frame : null;
+    }
+
+    // Name of the arch mesh of the built grid (null without a grid).
+    GetGridArch ()
+    {
+        return this.gridObject !== null ? this.arch : null;
+    }
+
+    // Radius of the point markers, relative to the model size.
+    GetMarkerRadius ()
+    {
+        return this.markerRadius;
+    }
+
     IsGridActive ()
     {
         return this.showGrid;
+    }
+
+    // True while the grid is on and waits for its points.
+    IsPicking ()
+    {
+        return this.showGrid && this.extraObject !== null && this.gridObject === null;
+    }
+
+    // True when the grid has been built.
+    HasGrid ()
+    {
+        return this.gridObject !== null;
     }
 
     // Once the model is split into arches, a grid is shown only while its arch mesh is selected.
@@ -691,170 +757,279 @@ export class CuspTool
         this.UpdateGridVisibility ();
     }
 
-    // An arch group is visible when no filter is active or when its arch is selected; the markers inside it
-    // follow the cusps toggle.
+    // The arch group is visible while the points are picked, when no filter is active or when its arch is selected;
+    // the markers inside it follow the toggle.
     UpdateGridVisibility ()
     {
-        for (let grid of this.gridObjects) {
-            grid.visible = !this.archFilter || grid.userData.arch === this.selectedArch;
+        if (this.extraObject !== null) {
+            this.extraObject.visible = this.showGrid;
         }
-        for (let cuspGroup of this.cuspGroups) {
-            cuspGroup.visible = this.showCusps;
+        if (this.archGroup !== null) {
+            this.archGroup.visible = this.IsPicking () || !this.archFilter || this.arch === this.selectedArch;
+            this.markerGroup.visible = this.showCusps;
+        }
+        if (this.gridObject !== null) {
+            this.gridObject.visible = this.showGridBars;
         }
         this.viewer.Render ();
     }
 
-    // True when markers or grids are shown.
-    HasObjects ()
-    {
-        return this.extraObject !== null;
-    }
-
-    // Called after the model rotation or move changed the root node transformation of the model: the cusp markers
-    // move with the teeth, while the grids stay where they are. Nothing is computed again, so it is immediate. Returns false
-    // when the shown objects belong to another model (they are left as they are).
+    // Called after the model rotation or move changed the root node transformation of the model: the markers move
+    // with the teeth, while the grid stays where it is. Returns false when the tool shows nothing for this model.
     FollowModelTransformation (model)
     {
         if (this.extraObject === null || model !== this.shownModel) {
             return false;
         }
-        // the markers are in the model coordinates of the time they were computed: root now * (root then)^-1
-        let delta = GetRootMatrix (model).multiply (this.shownRootMatrix.clone ().invert ());
-        for (let cuspGroup of this.cuspGroups) {
-            delta.decompose (cuspGroup.position, cuspGroup.quaternion, cuspGroup.scale);
-        }
+        this.GetDeltaMatrix ().decompose (this.markerGroup.position, this.markerGroup.quaternion, this.markerGroup.scale);
         this.viewer.Render ();
         return true;
     }
 
-    // Enables or disables the grid (and the cusp markers) for the given model.
-    SetGridActive (isActive, model, mainObject)
+    // From the model coordinates of shownRootMatrix to the current ones: root now * (root then)^-1.
+    GetDeltaMatrix ()
+    {
+        return GetRootMatrix (this.shownModel).multiply (this.shownRootMatrix.clone ().invert ());
+    }
+
+    // Enables or disables the grid for the given model. For the model the tool already works on, turning the grid
+    // off only hides the points and the grid, and turning it on shows them again as they were (also a picking left
+    // halfway); for another model, enabling starts the picking of the points, or builds the grid at once from
+    // gridPoints (as GetGridPoints gives them, in the current model coordinates). The toggle is reset to on every time.
+    SetGridActive (isActive, model, mainObject, gridPoints = null)
     {
         this.showGrid = isActive;
         if (model === null) {
             this.archFilter = false;
             this.selectedArch = null;
         }
-        this.Update (model, mainObject);
-    }
-
-    // Rebuilds the extra objects and the buttons state; the cusps toggle is reset to on every time.
-    Update (model, mainObject)
-    {
         this.gridButton.SetSelected (this.showGrid);
-        // the cusps toggle exists only with the grid and starts enabled
+        // the toggle exists only with the grid and starts enabled
         this.cuspsButton.Show (this.showGrid);
         this.showCusps = true;
         this.cuspsButton.SetSelected (true);
-        this.Refresh (model, mainObject);
+        this.gridToggleButton.Show (this.showGrid);
+        this.showGridBars = true;
+        this.gridToggleButton.SetSelected (true);
+        let isKept = model !== null && gridPoints === null && this.extraObject !== null && this.shownModel === model;
+        if (isKept) {
+            this.UpdatePanelVisibility ();
+            this.UpdateGridVisibility ();
+        } else {
+            this.Refresh (model, mainObject, gridPoints);
+        }
+        this.NotifyStateChanged ();
     }
 
-    // Rebuilds the markers and the grids for the given model (e.g. after a rotation), keeping the state of the buttons.
-    Refresh (model, mainObject)
+    // Starts again for the given model, keeping the state of the buttons: the points are picked again.
+    Refresh (model, mainObject, gridPoints = null)
     {
         this.RemoveObjects ();
         if (model === null || !this.showGrid) {
             return;
         }
-        this.Show (model, mainObject);
+        this.StartPicking (model, mainObject);
+        if (gridPoints !== null && gridPoints.points.length === gridPointSteps.length) {
+            this.arch = gridPoints.arch;
+            this.archGroup.userData.arch = gridPoints.arch;
+            for (let [x, y, z] of gridPoints.points) {
+                this.AddPoint (new THREE.Vector3 (x, y, z));
+            }
+            this.BuildGrid ();
+        }
     }
 
-    // Removes the markers and the grids, for example while the model rotates under them; the state of the tool stays.
+    // Removes the markers and the grid; the state of the tool stays.
     RemoveObjects ()
     {
         if (this.extraObject !== null) {
             this.viewer.RemoveExtraObject (this.extraObject);
             this.extraObject = null;
         }
-        this.gridObjects = [];
-        this.cuspGroups = [];
+        this.archGroup = null;
+        this.markerGroup = null;
+        this.gridObject = null;
+        this.arch = null;
+        this.points = [];
+        this.gridPoints = null;
         this.shownModel = null;
         this.shownRootMatrix = null;
+        this.message = null;
+        if (this.panel !== null) {
+            this.panel.remove ();
+            this.panel = null;
+        }
+        if (this.onGridRemoved !== null) {
+            this.onGridRemoved ();
+        }
+        this.NotifyStateChanged ();
     }
 
-    // Uses the viewer up vector as occlusal direction, so the user can pick it with the up vector buttons.
-    // The model data keeps the file coordinates, while the displayed object is rotated by the model loader,
-    // so the occlusal direction and the markers are converted between the two spaces.
-    Show (model, mainObject)
+    // The markers and the grid are built in model coordinates, inside an object rotated like the displayed one.
+    StartPicking (model, mainObject)
     {
+        this.model = model;
+        this.mainObject = mainObject;
         let boundingBox = GetBoundingBox (model);
-        let radius = 0.004 * CoordDistance3D (boundingBox.GetMin (), boundingBox.GetMax ());
-        let globalUp = GetModelUpDirection (this.viewer, mainObject);
-        // all segments are kept: the ones rejected as teeth (gum) may still hide fused molars
-        let segments = SegmentTeeth (model);
-        let teeth = GetToothLikeSegments (segments);
-        let modelCenter = new Coord3D ((boundingBox.GetMin ().x + boundingBox.GetMax ().x) / 2.0, (boundingBox.GetMin ().y + boundingBox.GetMax ().y) / 2.0, (boundingBox.GetMin ().z + boundingBox.GetMax ().z) / 2.0);
-        let directions = GetArchDirections (teeth, globalUp, DotVector3D (modelCenter, globalUp));
-
-        let extraObject = new THREE.Object3D ();
-        extraObject.quaternion.copy (mainObject.quaternion);
-
-        // markers and grids of an arch are shown only while that arch is selected; the markers of an arch are in a
-        // group of their own, which the cusps toggle hides and which follows the model rotation
-        let archGroups = new Map ();
-        let cuspGroups = new Map ();
-        for (let direction of new Set (directions)) {
-            let archTeeth = teeth.filter ((_, index) => directions[index] === direction);
-            let group = new THREE.Object3D ();
-            group.userData.arch = GetNearestArchName (model, archTeeth, globalUp);
-            archGroups.set (direction, group);
-            extraObject.add (group);
-            this.gridObjects.push (group);
-            let cuspGroup = new THREE.Object3D ();
-            cuspGroups.set (direction, cuspGroup);
-            group.add (cuspGroup);
-            this.cuspGroups.push (cuspGroup);
-        }
-
-        {
-            // each tooth is analyzed on its own, so a whole dentition gives up to 6 cusps per tooth
-            let material = new THREE.MeshBasicMaterial ({
-                color : 0xe53935
-            });
-            let toothCusps = [];
-            for (let [index, tooth] of teeth.entries ()) {
-                let cusps = DetectCusps (tooth, {
-                    upDirection : GetToothAxis (tooth, directions[index]),
-                    minRelativeProminence : 0.03,
-                    minRelativeDistance : 0.15,
-                    minRelativeHeight : 0.5,
-                    maxCount : maxCuspCount
-                });
-                // cusps are tagged so the toggle can hide them without touching the grid
-                for (let cusp of cusps) {
-                    let marker = new THREE.Mesh (new THREE.SphereGeometry (radius, 16, 12), material);
-                    marker.position.set (cusp.position.x, cusp.position.y, cusp.position.z);
-                    cuspGroups.get (directions[index]).add (marker);
-                    // remembered as crown height reference for the gum cusps
-                    toothCusps.push ({ position : cusp.position, direction : directions[index] });
-                }
-            }
-
-            // Distal molars are often fused with the gum segment: its crown-height cusps are recovered too.
-            for (let cusp of GetGumCusps (segments, teeth, toothCusps, directions)) {
-                let marker = new THREE.Mesh (new THREE.SphereGeometry (radius, 16, 12), material);
-                marker.position.set (cusp.position.x, cusp.position.y, cusp.position.z);
-                cuspGroups.get (cusp.direction).add (marker);
-            }
-        }
-
-        if (this.showGrid) {
-            // one grid per arch
-            for (let direction of new Set (directions)) {
-                let archTeeth = teeth.filter ((_, index) => directions[index] === direction);
-                if (archTeeth.length >= 3) {
-                    let group = archGroups.get (direction);
-                    let grid = CreateArchGrid (archTeeth, direction, GetArchVertices (model, group.userData.arch));
-                    if (grid !== null) {
-                        group.add (grid);
-                    }
-                }
-            }
-        }
-        this.extraObject = extraObject;
+        this.markerRadius = 0.004 * CoordDistance3D (boundingBox.GetMin (), boundingBox.GetMax ());
+        this.extraObject = new THREE.Object3D ();
+        this.extraObject.quaternion.copy (mainObject.quaternion);
+        this.archGroup = new THREE.Object3D ();
+        this.markerGroup = new THREE.Object3D ();
+        this.archGroup.add (this.markerGroup);
+        this.extraObject.add (this.archGroup);
         this.shownModel = model;
         this.shownRootMatrix = GetRootMatrix (model);
-        this.viewer.AddExtraObject (extraObject);
+        this.viewer.AddExtraObject (this.extraObject);
+        this.UpdatePanelVisibility ();
         this.UpdateGridVisibility ();
+    }
+
+    // The panel is shown only while the points are picked.
+    UpdatePanelVisibility ()
+    {
+        let isNeeded = this.IsPicking ();
+        if (isNeeded && this.panel === null) {
+            this.panel = AddDiv (document.body, 'ov_grid_points_panel');
+            this.UpdatePanel ();
+        } else if (!isNeeded && this.panel !== null) {
+            this.panel.remove ();
+            this.panel = null;
+        }
+    }
+
+    // Adds the clicked point (intersection with the model, in world coordinates) of the arch mesh with the given
+    // name; the grid is built after the last one. All the points must be on the same arch.
+    PickPoint (intersection, archName)
+    {
+        if (!this.IsPicking ()) {
+            return;
+        }
+        if (this.arch !== null && archName !== this.arch) {
+            this.message = Loc ('All the points must be on the same arch.');
+            this.UpdatePanel ();
+            return;
+        }
+        this.message = null;
+        this.arch = archName;
+        this.archGroup.userData.arch = archName;
+        // world -> current model coordinates -> model coordinates of the markers
+        let point = this.mainObject.worldToLocal (intersection.point.clone ());
+        point.applyMatrix4 (this.GetDeltaMatrix ().invert ());
+        this.AddPoint (point);
+        if (this.points.length === gridPointSteps.length) {
+            this.BuildGrid ();
+        } else {
+            this.UpdatePanel ();
+        }
+        this.viewer.Render ();
+    }
+
+    AddPoint (point)
+    {
+        let kind = gridPointSteps[this.points.length];
+        let marker = new THREE.Mesh (
+            new THREE.SphereGeometry (this.markerRadius, 16, 12),
+            new THREE.MeshBasicMaterial ({ color : kind === GridPointKind.Suture ? 0x1e88e5 : 0xe53935 })
+        );
+        marker.position.copy (point);
+        this.markerGroup.add (marker);
+        this.points.push (point);
+    }
+
+    // Removes the last picked point.
+    UndoPoint ()
+    {
+        if (!this.IsPicking () || this.points.length === 0) {
+            return;
+        }
+        this.points.pop ();
+        let marker = this.markerGroup.children[this.markerGroup.children.length - 1];
+        this.markerGroup.remove (marker);
+        marker.geometry.dispose ();
+        marker.material.dispose ();
+        if (this.points.length === 0) {
+            this.arch = null;
+        }
+        this.message = null;
+        this.UpdatePanel ();
+        this.viewer.Render ();
+    }
+
+    // Builds the grid in the current model coordinates, where it stays when the model moves. When the points do not
+    // define a grid, they are removed to be picked again.
+    BuildGrid ()
+    {
+        let delta = this.GetDeltaMatrix ();
+        let points = this.points.map ((point) => point.clone ().applyMatrix4 (delta));
+        let grid = CreateArchGrid (points.slice (0, 2), points.slice (2, 4), points.slice (4, 8), GetArchVertices (this.model, this.arch));
+        if (grid === null) {
+            while (this.points.length > 0) {
+                this.UndoPoint ();
+            }
+            this.message = Loc ('The points do not define a grid: pick them again.');
+            this.UpdatePanel ();
+            return;
+        }
+        this.gridObject = grid;
+        this.archGroup.add (grid);
+        this.gridPoints = {
+            arch : this.arch,
+            points : points.map ((point) => [point.x, point.y, point.z])
+        };
+        this.UpdatePanelVisibility ();
+        this.UpdateGridVisibility ();
+        if (this.onGridBuilt !== null) {
+            this.onGridBuilt (this.arch);
+        }
+        this.NotifyStateChanged ();
+    }
+
+    // Arch and points of the built grid, in the model coordinates of the time it was built (null without a grid).
+    GetGridPoints ()
+    {
+        return this.gridPoints;
+    }
+
+    // Tells which point to click next, with an undo button.
+    UpdatePanel ()
+    {
+        if (this.panel === null) {
+            return;
+        }
+        ClearDomElement (this.panel);
+        let step = this.points.length;
+        let kind = gridPointSteps[step];
+        let text = null;
+        if (kind === GridPointKind.Cusp5) {
+            text = FLoc ('Click the disto-palatal cusp of 5/5 ({0} of 2)', step + 1);
+        } else if (kind === GridPointKind.Cusp3) {
+            text = FLoc ('Click the cusp of 3/3 ({0} of 2)', step - 1);
+        } else {
+            text = FLoc ('Click a point on the palatal suture ({0} of 4)', step - 3);
+        }
+        AddDiv (this.panel, 'ov_grid_points_text', text);
+        if (this.message !== null) {
+            AddDiv (this.panel, 'ov_grid_points_message', this.message);
+        }
+        if (step > 0) {
+            let undoButton = AddDiv (this.panel, 'ov_grid_points_undo', Loc ('Undo last point'));
+            undoButton.addEventListener ('click', () => {
+                this.UndoPoint ();
+            });
+        }
+        this.Resize ();
+    }
+
+    // Keeps the panel at the top center of the canvas.
+    Resize ()
+    {
+        if (this.panel === null) {
+            return;
+        }
+        let canvasRect = this.viewer.GetCanvas ().getBoundingClientRect ();
+        let panelRect = this.panel.getBoundingClientRect ();
+        this.panel.style.left = (canvasRect.left + (canvasRect.width - panelRect.width) / 2) + 'px';
+        this.panel.style.top = (canvasRect.top + 10) + 'px';
     }
 }
